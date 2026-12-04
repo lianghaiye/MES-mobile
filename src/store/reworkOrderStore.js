@@ -292,7 +292,18 @@ function loadBundle() {
 }
 
 function saveOrders(orders) {
-  uni.setStorageSync(STORAGE_KEY, JSON.stringify({ orders }))
+  const text = JSON.stringify({ orders })
+  try {
+    uni.setStorageSync(STORAGE_KEY, text)
+  } catch {
+    /* ignore */
+  }
+  // 与 WEB 返工单共用 i_doms_rework_orders
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, text)
+  } catch {
+    /* ignore */
+  }
 }
 
 function normalizeLine(line = {}, qty) {
@@ -553,6 +564,202 @@ export function createReworkOrderFromWorkOrder(payload = {}) {
     ok: true,
     order,
     message: `已创建返工单「${order.reworkNo}」，并生成 ${mobileTasks.length} 条返工任务`,
+  }
+}
+
+/** 按工单号或 id 找工单；小程序工单库没有时，用质检单上的工单号和工序兜底 */
+function resolveWorkOrderForQcRework(task) {
+  const all = loadAllWorkOrders()
+  const id = String(task.workOrderId || '').trim()
+  if (id) {
+    const hit = all.find((order) => order.id === id) || getWorkOrderById(id)
+    if (hit) return hit
+  }
+  const no = String(task.workOrderNo || task.sourceDocNo || '').trim()
+  if (no) {
+    const hit = all.find((order) => order.code === no || order.workOrderNo === no)
+    if (hit) return hit
+  }
+  const processName = String(task.processName || '').trim() || '返工'
+  const qty = (task.lineItems || []).reduce((sum, line) => {
+    const n = Number(line.returnQty)
+    return sum + (Number.isFinite(n) && n > 0 ? n : 0)
+  }, 0)
+  return {
+    id: id || `wo-qc-${task.id || 'na'}`,
+    code: no,
+    productName: task.itemName || '',
+    productCode: task.itemCode || '',
+    specModel: task.specModel || '',
+    material: task.material || '',
+    drawingNo: task.drawingNo || '',
+    workCenter: task.workCenter || '',
+    orderCategory: '生产工单',
+    scheduleQty: qty,
+    planQty: qty,
+    processes: [
+      {
+        id: task.processCode || '',
+        name: processName,
+        index: 1,
+        executors: [],
+      },
+    ],
+    scheduleBatches: [
+      {
+        id: task.scheduleBatchId || fallbackScheduleBatchId(id || task.id),
+        batchNo: task.scheduleBatchNo || 1,
+        qty,
+        synthetic: true,
+      },
+    ],
+  }
+}
+
+/**
+ * 过程检 / 成品检完成后：按返工数（returnQty）生成返工单和返工任务。
+ * 返工数为 0 或已关联返工单时跳过，不报错。
+ */
+export function createReworkFromProductionQc(task) {
+  if (!task) return { ok: false, skipped: true, message: '质检单不存在' }
+  const scope = String(task.bizScope || '')
+  if (scope !== '生产过程检' && scope !== '成品检') {
+    return { ok: false, skipped: true, message: '仅生产过程检/成品检支持按返工数生成返工单' }
+  }
+  if (String(task.reworkOrderNo || '').trim()) {
+    return { ok: false, skipped: true, message: `已关联返工单「${task.reworkOrderNo}」` }
+  }
+  const qty = (task.lineItems || []).reduce((sum, line) => {
+    const n = Number(line.returnQty)
+    return sum + (Number.isFinite(n) && n > 0 ? n : 0)
+  }, 0)
+  if (!(qty > 0)) {
+    return { ok: false, skipped: true, message: '返工数为 0，未生成返工单' }
+  }
+
+  const wo = resolveWorkOrderForQcRework(task)
+  const processNames = []
+  const fromTask = String(task.processName || '').trim()
+  if (fromTask) processNames.push(fromTask)
+  if (!processNames.length) {
+    ;(wo.processes || []).forEach((item) => {
+      const name = String(item.name || item.processName || '').trim()
+      if (name && !processNames.includes(name)) processNames.push(name)
+    })
+  }
+  if (!processNames.length) processNames.push('返工')
+
+  const batch = resolveReworkScheduleBatch(wo, {
+    scheduleBatchId: task.scheduleBatchId,
+    scheduleBatchNo: task.scheduleBatchNo,
+  })
+  if (!batch) {
+    return { ok: false, skipped: false, message: '质检单未关联排产批次' }
+  }
+  const batchQty = Number(batch.qty) || 0
+  // 批次上有排产数量时，返工数不能超过该批次
+  if (batchQty > 0 && qty > batchQty + 1e-9) {
+    return { ok: false, skipped: false, message: `返工数量不能超过该批次排产数量 ${batchQty}` }
+  }
+
+  const reasonParts = []
+  ;(task.lineItems || []).forEach((line) => {
+    const n = Number(line.returnQty)
+    const plan = String(line.treatmentPlan || '').trim()
+    if (Number.isFinite(n) && n > 0 && plan && !reasonParts.includes(plan)) reasonParts.push(plan)
+  })
+  if (!reasonParts.length) reasonParts.push(task.qcResult || '质检返工')
+
+  const processes = processNames.map((name, index) => {
+    const hit = (wo.processes || []).find((item) => (item.name || item.processName) === name)
+    const originalExecutors = [...(hit?.executors || [])]
+    return normalizeLine(
+      {
+        processId: hit?.id || hit?.processId || '',
+        processName: name,
+        processIndex: hit?.index ?? hit?.stepNo ?? index + 1,
+        originalExecutors,
+        reworkAssignee: originalExecutors[0] || '',
+      },
+      qty,
+    )
+  })
+
+  const stamp = Date.now()
+  const createdAt = nowText()
+  const { orders } = loadBundle()
+  const order = {
+    id: `rw-qc-${stamp}`,
+    reworkNo: nextReworkNo(orders),
+    status: REWORK_ORDER_STATUS.PENDING,
+    source: scope === '成品检' ? REWORK_ORDER_SOURCE.FINISHED_QC : REWORK_ORDER_SOURCE.PROCESS_QC,
+    workOrderId: wo.id || '',
+    workOrderNo: wo.code || task.workOrderNo || task.sourceDocNo || '',
+    workOrderCategory: wo.orderCategory || '生产工单',
+    productName: wo.productName || task.itemName || '',
+    productCode: wo.productCode || wo.materialCode || task.itemCode || '',
+    specModel: wo.specModel || task.specModel || '',
+    material: wo.material || '',
+    drawingNo: wo.drawingNo || '',
+    workCenter: wo.workCenter || task.workCenter || '',
+    processRouteName: wo.processRouteName || '',
+    scheduleQty: Number(wo.scheduleQty) || Number(wo.planQty) || qty,
+    planQty: Number(wo.planQty) || Number(wo.scheduleQty) || qty,
+    scheduleBatchId: batch.id || '',
+    scheduleBatchNo: batch.batchNo ?? '',
+    scheduleBatchQty: Number(batch.qty) || 0,
+    qty,
+    reason: reasonParts.join('；'),
+    remark: `来自${scope} ${task.qcNo || ''}`.trim(),
+    creator: task.inspector || '质检员',
+    createdAt,
+    updatedAt: createdAt,
+    completedAt: '',
+    qcTaskId: task.id || '',
+    qcTaskNo: task.qcNo || '',
+    processes,
+    reportLogs: [],
+  }
+  orders.unshift(order)
+  saveOrders(orders)
+
+  const dateStr = createdAt.slice(0, 10).replace(/-/g, '')
+  const mobileTasks = processes.map((line, index) => {
+    const reporter = line.reworkAssignee || ''
+    return {
+      id: `mobile-rw-${order.id}-${index}`,
+      taskNo: `RW${dateStr}${String((stamp % 1000) + index + 1).padStart(3, '0')}`,
+      workOrderId: order.workOrderId,
+      workOrderCode: order.workOrderNo,
+      processName: line.processName,
+      processSeq: line.processIndex || index + 1,
+      productName: order.productName,
+      itemCode: order.productCode,
+      expectedQty: qty,
+      scheduleQty: qty,
+      executor: reporter,
+      executors: reporter ? [reporter] : [...(line.originalExecutors || [])],
+      claimTargets: [],
+      taskStatus: '待报工',
+      placement: 'todo',
+      isRework: true,
+      reworkOrderId: order.id,
+      reworkNo: order.reworkNo,
+      orderCategory: order.workOrderCategory,
+      scheduleBatchId: order.scheduleBatchId || '',
+      scheduleBatchNo: order.scheduleBatchNo ?? '',
+      batchId: order.scheduleBatchId || '',
+      createdAt,
+      remark: `返工任务 · ${order.reworkNo}`,
+    }
+  })
+  appendReworkMobileTasks(mobileTasks)
+
+  const names = processes.map((item) => item.processName).filter(Boolean).join('、')
+  return {
+    ok: true,
+    order,
+    message: `已生成返工单「${order.reworkNo}」及返工任务（${names || '—'}，数量 ${qty}）`,
   }
 }
 

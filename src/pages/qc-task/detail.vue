@@ -30,6 +30,12 @@
       <view v-if="record.remark" class="row">
         <text class="l">备注</text><text class="v">{{ record.remark }}</text>
       </view>
+      <view v-if="record.inboundOrderNo" class="row">
+        <text class="l">入库单号</text><text class="v">{{ record.inboundOrderNo }}</text>
+      </view>
+      <view v-if="record.reworkOrderNo" class="row">
+        <text class="l">返工单号</text><text class="v">{{ record.reworkOrderNo }}</text>
+      </view>
     </view>
 
     <view class="section-title">质检明细</view>
@@ -59,15 +65,9 @@
       <view v-if="line.treatmentPlan" class="row">
         <text class="l">处理方案</text><text class="v">{{ line.treatmentPlan }}</text>
       </view>
-      <view v-if="showDisposition(line)" class="disp-block">
-        <view class="row">
-          <text class="l">合格入库</text><text class="v">{{ fmtQty(line.acceptInboundQty) }}</text>
-        </view>
-        <view class="row">
-          <text class="l">退货</text><text class="v">{{ fmtQty(line.returnQty) }}</text>
-        </view>
-        <view class="row">
-          <text class="l">换货</text><text class="v">{{ fmtQty(line.exchangeQty) }}</text>
+      <view v-if="showLineDisposition(line)" class="disp-block">
+        <view v-for="item in dispositionRows(line)" :key="item.label" class="row">
+          <text class="l">{{ item.label }}</text><text class="v">{{ item.value }}</text>
         </view>
       </view>
       <view v-if="(line.fieldValues || []).length" class="field-block">
@@ -87,7 +87,8 @@
 import { ref, computed } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import StatusTag from '@/components/StatusTag.vue'
-import { getQcById, isInboundQcBizScope } from '@/mock/qcTask'
+import { getQcById } from '@/mock/qcTask'
+import { getDispositionFieldLabels, isMultiBucketDisposition } from '@/utils/qcTreatmentPlan'
 
 const record = ref(null)
 const listBizScope = ref('')
@@ -123,11 +124,22 @@ const headerRows = computed(() => {
   ]
 })
 
-function showDisposition(line) {
-  if (!isInboundQcBizScope(record.value?.bizScope)) return false
-  return (
-    line.acceptInboundQty != null || line.returnQty != null || line.exchangeQty != null
+function showLineDisposition(line) {
+  if (!isMultiBucketDisposition(record.value?.bizScope)) return false
+  return [line.acceptInboundQty, line.concessionQty, line.returnQty, line.exchangeQty].some(
+    (value) => value != null && value !== '',
   )
+}
+
+/** 按业务类型显示四桶文案：来料退换、外协返工报废、过程/成品合格数与报废数 */
+function dispositionRows(line) {
+  const labels = getDispositionFieldLabels(record.value?.bizScope)
+  return [
+    { label: labels.accept, value: fmtQty(line.acceptInboundQty) },
+    { label: labels.concession, value: fmtQty(line.concessionQty) },
+    { label: labels.secondary, value: fmtQty(line.returnQty) },
+    { label: labels.tertiary, value: fmtQty(line.exchangeQty) },
+  ]
 }
 
 function fmtQty(v) {

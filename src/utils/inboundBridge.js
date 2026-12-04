@@ -16,7 +16,18 @@ function loadInboundOrders() {
 }
 
 function saveInboundOrders(orders) {
-  uni.setStorageSync(INBOUND_STORAGE_KEY, JSON.stringify({ orders }))
+  const text = JSON.stringify({ orders })
+  try {
+    uni.setStorageSync(INBOUND_STORAGE_KEY, text)
+  } catch {
+    /* ignore */
+  }
+  // H5 与 WEB 共用同一把 localStorage，避免只写 uni 存储后 WEB 看不到
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(INBOUND_STORAGE_KEY, text)
+  } catch {
+    /* ignore */
+  }
 }
 
 export function resetInboundOrderDemoData() {
@@ -247,4 +258,69 @@ export function getInboundOrderById(id) {
 export function getInboundOrderByDocNo(docNo) {
   if (!docNo) return null
   return loadInboundOrders().find((o) => o.docNo === docNo) || null
+}
+
+/**
+ * 质检完成后按合格+让步数量写入一张待入库单。
+ * 类型与 WEB 一致：来料=采购入库，外协=外协入库，过程=半成品入库，成品=成品入库。
+ * @param {object} task 已完成质检单
+ * @param {object[]} lineItems 已算好数量的入库明细
+ */
+export function appendInboundFromQcTask(task, lineItems = []) {
+  if (!lineItems.length) {
+    return { ok: false, message: '无可入库数量（合格入库/让步入库）' }
+  }
+  const scope = String(task?.bizScope || '')
+  const inboundType =
+    scope === '成品检'
+      ? '成品入库'
+      : scope === '生产过程检'
+        ? '半成品入库'
+        : scope === '外协回货检'
+          ? '外协入库'
+          : '采购入库'
+  const defaultWarehouse =
+    scope === '成品检' ? '成品仓' : scope === '生产过程检' ? '半成品仓' : '原材料仓'
+  const orders = loadInboundOrders()
+  const docNo = generateInboundDocNo(orders)
+  const workOrderNo = task.workOrderNo || task.sourceDocNo || ''
+  const mapped = lineItems.map((line, index) =>
+    createInboundLine({
+      id: `ib-qc-${task.id}-${line.lineId || index}`,
+      itemCode: line.itemCode || '',
+      itemName: line.itemName || '',
+      specModel: line.specModel || '',
+      material: line.material || '',
+      drawingNo: line.drawingNo || '',
+      qty: Number(line.qty) || 0,
+      unit: line.unit || '件',
+      warehouse: line.warehouse || defaultWarehouse,
+      lineSource: '质检入库',
+      sourceDocNo: workOrderNo,
+    }),
+  )
+  const order = createInboundOrder({
+    id: `ib-qc-${task.id}-${Date.now()}`,
+    docNo,
+    inboundType,
+    status: '待入库',
+    warehouse: mapped[0]?.warehouse || defaultWarehouse,
+    itemType: inboundType === '半成品入库' ? '物料' : '产品',
+    supplier: task.supplier || '',
+    sourceOrderNo: workOrderNo,
+    sourceType: scope,
+    handler: task.inspector || '',
+    creator: task.inspector || '',
+    remark: `质检单 ${task.qcNo || ''} 完成后自动生成`.trim(),
+    sourceChannel: 'mini-program',
+    qcTaskId: task.id || '',
+    qcTaskNo: task.qcNo || '',
+    workOrders: workOrderNo
+      ? [{ workOrderNo, workOrderId: task.workOrderId || '', qty: mapped[0]?.qty || 0 }]
+      : [],
+    lineItems: mapped,
+  })
+  orders.unshift(order)
+  saveInboundOrders(orders)
+  return { ok: true, order, orders: [order], message: `已生成入库单「${docNo}」` }
 }

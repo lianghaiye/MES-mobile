@@ -12,6 +12,11 @@ import {
   buildSharedFactoryQcSeed,
   buildSharedQcTemplateSeed,
 } from '@/mock/qcSharedSeed'
+import { isMultiBucketDisposition } from '@/utils/qcTreatmentPlan'
+import {
+  ensurePassDispositionDefault,
+  validateDispositionQty,
+} from '@/utils/qcInspectDisposition'
 
 export const QC_TASK_STORAGE_KEY = 'i_doms_qc_tasks'
 export const QC_TASK_STORAGE_VERSION = 3
@@ -560,28 +565,48 @@ function findConclusionValue(line) {
   return String(hit?.value ?? '').trim()
 }
 
-function validateDisposition(line, bizScope) {
-  if (!isInboundQcBizScope(bizScope)) return { ok: true }
-  const mapped = resolveLineResult(line)
-  const raw = findConclusionValue(line)
-  if (!needTreatment(raw, mapped)) return { ok: true }
+/** 质检单回写入库单号（完成后自动生成入库单） */
+export function attachQcTaskInboundOrder(id, { inboundOrderNo, inboundOrderId } = {}) {
+  const tasks = loadQcTasksRaw()
+  const row = tasks.find((item) => item.id === id)
+  if (!row) return null
+  const nos = String(row.inboundOrderNo || '')
+    .split(/[、,，]/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+  const nextNo = String(inboundOrderNo || '').trim()
+  if (nextNo && !nos.includes(nextNo)) nos.push(nextNo)
+  const ids = new Set(row.inboundOrderIds || [])
+  if (inboundOrderId) ids.add(inboundOrderId)
+  if (row.inboundOrderId) ids.add(row.inboundOrderId)
+  Object.assign(row, {
+    inboundOrderNo: nos.join('、'),
+    inboundOrderId: inboundOrderId || row.inboundOrderId || [...ids][0] || '',
+    inboundOrderIds: [...ids],
+    updatedAt: formatNow(),
+  })
+  saveQcTasks(tasks)
+  return row
+}
 
-  const base =
-    Number(
-      (line.fieldValues || []).find((v) => v.fieldCode === 'QC_INSPECT_QTY')?.value ??
-        line.inspectQty,
-    ) || 0
-  const accept = Math.max(0, Number(line.acceptInboundQty) || 0)
-  const ret = Math.max(0, Number(line.returnQty) || 0)
-  const exch = Math.max(0, Number(line.exchangeQty) || 0)
-  const sum = accept + ret + exch
-  if (sum - base > 0.0001) {
-    return { ok: false, message: '合格入库+退货+换货不可超过质检数量' }
-  }
-  if (mapped === QC_TASK_RESULT.PARTIAL && sum <= 0) {
-    return { ok: false, message: '部分合格请至少填写一项处置数量（合格入库/退货/换货）' }
-  }
-  return { ok: true }
+/** 质检单回写返工单号（完成后自动生成返工单） */
+export function attachQcTaskReworkOrder(id, { reworkOrderNo, reworkOrderId } = {}) {
+  const tasks = loadQcTasksRaw()
+  const row = tasks.find((item) => item.id === id)
+  if (!row) return null
+  const nos = String(row.reworkOrderNo || '')
+    .split(/[、,，]/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+  const nextNo = String(reworkOrderNo || '').trim()
+  if (nextNo && !nos.includes(nextNo)) nos.push(nextNo)
+  Object.assign(row, {
+    reworkOrderNo: nos.join('、'),
+    reworkOrderId: reworkOrderId || row.reworkOrderId || '',
+    updatedAt: formatNow(),
+  })
+  saveQcTasks(tasks)
+  return row
 }
 
 function syncReceiptAfterSubmit(task) {
@@ -678,15 +703,16 @@ export function submitQcInspection(id, payload = {}) {
       return { ok: false, message: `请为「${lineItem.itemName || lineItem.itemCode}」选择质检结果` }
     }
     const raw = findConclusionValue(lineItem)
-    if (needTreatment(raw, mapped) && !String(lineItem.treatmentPlan || '').trim()) {
-      return { ok: false, message: `请为「${lineItem.itemName || lineItem.itemCode}」选择处理方案` }
-    }
-    const qtyCheck = validateDisposition(lineItem, current.bizScope)
-    if (!qtyCheck.ok) {
-      return {
-        ok: false,
-        message: `「${lineItem.itemName || lineItem.itemCode}」：${qtyCheck.message}`,
+    const lineName = lineItem.itemName || lineItem.itemCode
+    // 来料/外协/过程/成品：四桶数量处置，处理方案由数量汇总，不再手选
+    if (isMultiBucketDisposition(current.bizScope)) {
+      ensurePassDispositionDefault(lineItem, current)
+      const qtyCheck = validateDispositionQty(lineItem, current)
+      if (!qtyCheck.ok) {
+        return { ok: false, message: `「${lineName}」：${qtyCheck.message}` }
       }
+    } else if (needTreatment(raw, mapped) && !String(lineItem.treatmentPlan || '').trim()) {
+      return { ok: false, message: `请为「${lineName}」选择处理方案` }
     }
   }
 

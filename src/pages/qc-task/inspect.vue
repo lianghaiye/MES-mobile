@@ -86,7 +86,7 @@
           />
         </view>
 
-        <view v-if="needTreatmentForLine(line)" class="field-block">
+        <view v-if="needTreatmentForLine(line) && !showDispositionArea" class="field-block">
           <text class="field-label"><text class="req">*</text>处理方案</text>
           <text class="hint">业务处置字段，不属于质检模板指标</text>
           <picker
@@ -104,36 +104,52 @@
           </picker>
         </view>
 
-        <view v-if="needDispositionForLine(line)" class="disp-card">
-          <text class="disp-title">数量处置</text>
+        <view v-if="showDispositionArea" class="disp-card">
+          <text class="disp-title">
+            <text v-if="requireDispositionQty(line, record.bizScope)" class="req">*</text>数量处置
+          </text>
+          <text class="hint">{{ dispositionLabels.treatmentTip }}</text>
+          <text v-if="!requireDispositionQty(line, record.bizScope)" class="hint">
+            {{ dispositionLabels.passOptionalTip }}
+          </text>
           <view class="disp-row">
-            <text class="disp-label">合格入库</text>
+            <text class="disp-label">{{ dispositionLabels.accept }}</text>
             <input
               class="disp-input"
               type="digit"
-              :value="line.acceptInboundQty"
-              @input="onDispInput($event, line, 'acceptInboundQty')"
+              :value="dispInputValue(line.acceptInboundQty)"
+              @input="onDispInput($event, line, 'accept')"
             />
           </view>
           <view class="disp-row">
-            <text class="disp-label">退货</text>
+            <text class="disp-label">{{ dispositionLabels.concession }}</text>
             <input
               class="disp-input"
               type="digit"
-              :value="line.returnQty"
-              @input="onDispInput($event, line, 'returnQty')"
+              :value="dispInputValue(line.concessionQty)"
+              @input="onDispInput($event, line, 'concession')"
             />
           </view>
           <view class="disp-row">
-            <text class="disp-label">换货</text>
+            <text class="disp-label">{{ dispositionLabels.secondary }}</text>
             <input
               class="disp-input"
               type="digit"
-              :value="line.exchangeQty"
-              @input="onDispInput($event, line, 'exchangeQty')"
+              :value="dispInputValue(line.returnQty)"
+              @input="onDispInput($event, line, 'return')"
             />
           </view>
-          <text class="hint">三项合计不可超过质检数量 {{ lineInspectQty(line) }}</text>
+          <view class="disp-row">
+            <text class="disp-label">{{ dispositionLabels.tertiary }}</text>
+            <input
+              class="disp-input"
+              type="digit"
+              :value="dispInputValue(line.exchangeQty)"
+              @input="onDispInput($event, line, 'exchange')"
+            />
+          </view>
+          <text class="hint">{{ dispositionLabels.tip }}（{{ dispositionLabels.qtyCapLabel }} {{ lineCapQty(line) }}）</text>
+          <text v-if="lineDispositionHint(line)" class="hint hint-warn">{{ lineDispositionHint(line) }}</text>
         </view>
       </view>
     </view>
@@ -143,7 +159,23 @@
       <textarea v-model="remark" class="textarea" placeholder="请输入备注" />
     </view>
 
-    <button class="btn-primary" :loading="submitting" @tap="handleSubmit">提交质检</button>
+    <view class="submit-bar">
+      <view v-if="showAutoInboundSwitch" class="switch-row" @tap="autoCreateInbound = !autoCreateInbound">
+        <view class="check-box" :class="{ on: autoCreateInbound }">{{ autoCreateInbound ? '✓' : '' }}</view>
+        <view class="switch-text">
+          <text class="switch-title">完成后生成入库单</text>
+          <text class="switch-tip">按{{ dispositionLabels.accept }}+{{ dispositionLabels.concession }}数量生成待入库单据</text>
+        </view>
+      </view>
+      <view v-if="showAutoReworkSwitch" class="switch-row" @tap="autoCreateRework = !autoCreateRework">
+        <view class="check-box" :class="{ on: autoCreateRework }">{{ autoCreateRework ? '✓' : '' }}</view>
+        <view class="switch-text">
+          <text class="switch-title">完成后生成返工单</text>
+          <text class="switch-tip">按返工数生成返工单及重做工序任务</text>
+        </view>
+      </view>
+      <button class="btn-primary" :loading="submitting" @tap="handleSubmit">提交质检</button>
+    </view>
   </view>
 </template>
 
@@ -155,12 +187,24 @@ import {
   startQcInspection,
   submitQcInspection,
   getTreatmentPlanOptions,
-  isInboundQcBizScope,
   mapConclusionToResult,
   needTreatment,
-  QC_TASK_RESULT,
 } from '@/mock/qcTask'
 import { getUser } from '@/utils/auth'
+import { getDispositionFieldLabels, isProductionDispositionScope } from '@/utils/qcTreatmentPlan'
+import {
+  applyDispositionQtyChange,
+  clearDispositionQty,
+  conclusionLabelOf,
+  dispositionHint,
+  ensurePassDispositionDefault,
+  hasAnyDispositionQty,
+  lineDispositionCap,
+  requireDispositionQty,
+  showDisposition,
+  suggestDispositionQty,
+} from '@/utils/qcInspectDisposition'
+import { createInboundFromQc, createReworkFromQc } from '@/utils/qcFollowUp'
 import QcFieldInput from '@/components/QcFieldInput.vue'
 
 const record = ref(null)
@@ -168,6 +212,15 @@ const formLines = ref([])
 const remark = ref('')
 const submitting = ref(false)
 const listBizScope = ref('')
+/** 来料/外协/成品默认勾选；生产过程检默认不勾选 */
+const autoCreateInbound = ref(true)
+/** 过程检/成品检：有返工数时才真正生成，默认勾选 */
+const autoCreateRework = ref(true)
+
+const showDispositionArea = computed(() => showDisposition(record.value?.bizScope))
+const showAutoInboundSwitch = computed(() => showDispositionArea.value)
+const showAutoReworkSwitch = computed(() => isProductionDispositionScope(record.value?.bizScope))
+const dispositionLabels = computed(() => getDispositionFieldLabels(record.value?.bizScope))
 
 const planOpts = computed(() => getTreatmentPlanOptions(record.value?.bizScope))
 
@@ -328,65 +381,37 @@ function needTreatmentForLine(line) {
   return needTreatment(getConclusionLabel(line), mappedConclusion(line))
 }
 
-function needDispositionForLine(line) {
-  if (!isInboundQcBizScope(record.value?.bizScope)) return false
-  return needTreatmentForLine(line)
+function lineCapQty(line) {
+  return lineDispositionCap(line, record.value)
 }
 
-function lineInspectQty(line) {
-  const v = getFieldValue(line, 'QC_INSPECT_QTY')
-  return Number(v ?? line.inspectQty ?? line.receiptQty ?? 0) || 0
+function lineDispositionHint(line) {
+  return dispositionHint(line, record.value)
 }
 
-function clearDisposition(line) {
-  line.acceptInboundQty = undefined
-  line.returnQty = undefined
-  line.exchangeQty = undefined
-}
-
-function applyDefaultDisposition(line) {
-  if (!needDispositionForLine(line)) {
-    clearDisposition(line)
-    return
-  }
-  const base = lineInspectQty(line)
-  const plan = String(line.treatmentPlan || '').trim()
-  const mapped = mappedConclusion(line)
-  if (plan === '让步接收' || (mapped === QC_TASK_RESULT.PASS && plan.includes('让步'))) {
-    line.acceptInboundQty = base
-    line.returnQty = 0
-    line.exchangeQty = 0
-    return
-  }
-  if (plan === '换货') {
-    line.acceptInboundQty = 0
-    line.returnQty = 0
-    line.exchangeQty = base
-    return
-  }
-  // 退货 / 未选 / 其它：默认退货全量
-  line.acceptInboundQty = 0
-  line.returnQty = base
-  line.exchangeQty = 0
+/** 空值显示空白，0 仍显示 0，避免输入框把未填当成 0 */
+function dispInputValue(value) {
+  if (value == null || value === '') return ''
+  return String(value)
 }
 
 function onConclusionChange(line, raw) {
+  // 四类质检：结论只负责预填数量，处理方案改由数量汇总
+  if (showDisposition(record.value?.bizScope)) {
+    suggestDispositionQty(line, record.value)
+    return
+  }
   const mapped = mapConclusionToResult(raw, conclusionField(line))
   if (!needTreatment(raw, mapped)) {
     line.treatmentPlan = ''
-    clearDisposition(line)
+    clearDispositionQty(line)
     return
   }
   if (raw.includes('让步')) {
-    line.treatmentPlan = isInboundQcBizScope(record.value?.bizScope)
-      ? '让步接收'
-      : line.treatmentPlan || planOpts.value[0]
+    line.treatmentPlan = line.treatmentPlan || planOpts.value[0]
   } else if (!line.treatmentPlan) {
-    if (isInboundQcBizScope(record.value?.bizScope)) line.treatmentPlan = '退货'
-    else if (record.value?.bizScope === '出厂质检') line.treatmentPlan = '返工'
-    else line.treatmentPlan = planOpts.value[0] || '返工'
+    line.treatmentPlan = record.value?.bizScope === '出厂质检' ? '返工' : planOpts.value[0] || '返工'
   }
-  applyDefaultDisposition(line)
 }
 
 function planPickerIndex(line) {
@@ -396,26 +421,24 @@ function planPickerIndex(line) {
 
 function onTreatmentPlanChange(e, line) {
   line.treatmentPlan = planOpts.value[Number(e.detail.value)]
-  applyDefaultDisposition(line)
 }
 
-function onDispInput(e, line, key) {
+const DISP_FIELD = {
+  accept: 'acceptInboundQty',
+  concession: 'concessionQty',
+  return: 'returnQty',
+  exchange: 'exchangeQty',
+}
+
+function onDispInput(e, line, which) {
   const raw = e.detail.value
-  const n = raw === '' ? undefined : Number(raw)
-  line[key] = Number.isFinite(n) ? n : undefined
-  if (key === 'acceptInboundQty' && isInboundQcBizScope(record.value?.bizScope)) {
-    const base = lineInspectQty(line)
-    const accept = Math.max(0, Number(line.acceptInboundQty) || 0)
-    const remain = Math.max(0, base - accept)
-    const plan = String(line.treatmentPlan || '').trim()
-    if (plan === '换货') {
-      line.exchangeQty = remain
-      line.returnQty = 0
-    } else {
-      line.returnQty = remain
-      line.exchangeQty = 0
-    }
+  const field = DISP_FIELD[which]
+  if (raw === '' || raw == null) line[field] = undefined
+  else {
+    const n = Number(raw)
+    line[field] = Number.isFinite(n) ? n : undefined
   }
+  applyDispositionQtyChange(line, record.value, which)
 }
 
 function pushInitValue(fieldValues, existing, field, fallback) {
@@ -447,14 +470,24 @@ function initLineForm(line) {
     }
     pushInitValue(fieldValues, existing, field, fallback)
   }
-  return {
+  const form = {
     ...line,
     fieldValues,
     treatmentPlan: line.treatmentPlan || '',
     acceptInboundQty: line.acceptInboundQty,
+    concessionQty: line.concessionQty,
     returnQty: line.returnQty,
     exchangeQty: line.exchangeQty,
   }
+  // 模板已带结论且还没填数量时，按结论预填（与 WEB 打开录入页一致）
+  if (
+    showDisposition(record.value?.bizScope) &&
+    !hasAnyDispositionQty(form) &&
+    conclusionLabelOf(form)
+  ) {
+    suggestDispositionQty(form, record.value)
+  }
+  return form
 }
 
 function backToQcTaskList() {
@@ -483,12 +516,18 @@ onLoad((query) => {
   }
   record.value = r
   remark.value = r.remark || ''
+  // 生产过程检默认不勾选入库；其余支持处置的业务默认勾选。返工仅过程/成品默认勾选
+  autoCreateInbound.value = r.bizScope !== '生产过程检'
+  autoCreateRework.value = isProductionDispositionScope(r.bizScope)
   formLines.value = (r.lineItems || []).map(initLineForm)
 })
 
 function handleSubmit() {
   if (submitting.value) return
   submitting.value = true
+  if (showDispositionArea.value) {
+    formLines.value.forEach((line) => ensurePassDispositionDefault(line, record.value))
+  }
   const user = getUser()
   const result = submitQcInspection(record.value.id, {
     lineItems: formLines.value,
@@ -496,20 +535,36 @@ function handleSubmit() {
     inspector: user?.displayName || user?.username || '当前用户',
     entryChannel: 'miniprogram',
   })
-  submitting.value = false
   if (!result.ok) {
+    submitting.value = false
     uni.showToast({ title: result.message, icon: 'none', duration: 2500 })
     return
   }
-  uni.showToast({ title: result.message, icon: 'success' })
-  setTimeout(backToQcTaskList, 1200)
+  const done = result.task || getQcById(record.value.id)
+  const extras = []
+  const warnings = []
+  if (showAutoInboundSwitch.value && autoCreateInbound.value) {
+    const inboundRes = createInboundFromQc(done)
+    if (inboundRes.ok) extras.push(inboundRes.message)
+    else if (!inboundRes.skipped) warnings.push(inboundRes.message || '未生成入库单')
+  }
+  if (showAutoReworkSwitch.value && autoCreateRework.value) {
+    const reworkRes = createReworkFromQc(getQcById(record.value.id) || done)
+    if (reworkRes.ok) extras.push(reworkRes.message)
+    else if (!reworkRes.skipped) warnings.push(reworkRes.message || '未生成返工单')
+  }
+  submitting.value = false
+  const successText = extras.length ? `${result.message}，${extras.join('；')}` : result.message
+  const toastText = warnings.length ? `${successText}。${warnings.join('；')}` : successText
+  uni.showToast({ title: toastText, icon: 'none', duration: warnings.length ? 2800 : 2200 })
+  setTimeout(backToQcTaskList, warnings.length ? 1600 : 1200)
 }
 </script>
 
 <style lang="scss" scoped>
 .inspect-page {
   padding: 24rpx;
-  padding-bottom: 160rpx;
+  padding-bottom: 420rpx;
 }
 
 .card,
@@ -757,6 +812,10 @@ function handleSubmit() {
   margin: -4rpx 0 10rpx;
 }
 
+.hint-warn {
+  color: #d48806;
+}
+
 .num-wrap {
   display: flex;
   align-items: center;
@@ -851,7 +910,7 @@ function handleSubmit() {
 }
 
 .disp-label {
-  width: 140rpx;
+  width: 180rpx;
   font-size: 26rpx;
   color: $text-secondary;
 }
@@ -866,11 +925,64 @@ function handleSubmit() {
   font-size: 28rpx;
 }
 
-.btn-primary {
+.submit-bar {
   position: fixed;
-  left: 24rpx;
-  right: 24rpx;
-  bottom: 48rpx;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  padding: 16rpx 24rpx calc(24rpx + env(safe-area-inset-bottom));
+  background: #fff;
+  box-shadow: 0 -4rpx 16rpx rgba(0, 0, 0, 0.06);
+}
+
+.switch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 16rpx;
+  margin-bottom: 12rpx;
+}
+
+.check-box {
+  flex-shrink: 0;
+  width: 36rpx;
+  height: 36rpx;
+  margin-top: 4rpx;
+  border: 2rpx solid #c9cdd4;
+  border-radius: 6rpx;
+  text-align: center;
+  line-height: 32rpx;
+  font-size: 24rpx;
+  color: #fff;
+}
+
+.check-box.on {
+  background: $primary;
+  border-color: $primary;
+}
+
+.switch-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.switch-title {
+  display: block;
+  font-size: 28rpx;
+  color: $text-primary;
+  line-height: 1.4;
+}
+
+.switch-tip {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: $text-secondary;
+  line-height: 1.4;
+}
+
+.btn-primary {
+  width: 100%;
   height: 88rpx;
   line-height: 88rpx;
   background: $primary;
