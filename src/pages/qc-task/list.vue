@@ -1,9 +1,5 @@
 <template>
   <view class="qc-list-page">
-    <view class="top-bar">
-      <view class="hub-link" @tap="goHub">回到质检首页</view>
-    </view>
-
     <view class="search-bar">
       <input
         v-model="keyword"
@@ -139,17 +135,6 @@ function loadList() {
   allList.value = getQcList({})
 }
 
-function goHub() {
-  const pages = getCurrentPages()
-  for (let i = pages.length - 2; i >= 0; i--) {
-    if (pages[i].route?.includes('qc-task/index')) {
-      uni.navigateBack({ delta: pages.length - 1 - i })
-      return
-    }
-  }
-  uni.redirectTo({ url: '/pages/qc-task/index' })
-}
-
 function noop() {}
 
 function goDetail(item) {
@@ -187,21 +172,6 @@ onPullDownRefresh(() => {
 <style lang="scss" scoped>
 .qc-list-page {
   padding: 20rpx 24rpx 48rpx;
-}
-
-.top-bar {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 16rpx;
-}
-
-.hub-link {
-  padding: 12rpx 22rpx;
-  font-size: 24rpx;
-  color: #1677ff;
-  background: #e6f4ff;
-  border-radius: 999rpx;
-  font-weight: 600;
 }
 
 .search-bar {
