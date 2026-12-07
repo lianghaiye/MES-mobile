@@ -157,14 +157,18 @@ function removeLine(index) {
   lines.value.splice(index, 1)
 }
 
-function onPickMaterial(item) {
-  const exists = lines.value.find((l) => l.itemCode === item.code)
-  if (exists) {
-    exists.shipQty = Number(exists.shipQty || 0) + 1
-    exists.lineSource = '手工添加'
-  } else {
-    lines.value.push(createManualMaterialLine(item, 1))
-  }
+/** 多选确认后逐条并入；同编码已在明细里则数量 +1 */
+function onPickMaterial(items) {
+  const list = Array.isArray(items) ? items : [items]
+  list.forEach((item) => {
+    const exists = lines.value.find((line) => line.itemCode === item.code)
+    if (exists) {
+      exists.shipQty = Number(exists.shipQty || 0) + 1
+      exists.lineSource = '手工添加'
+    } else {
+      lines.value.push(createManualMaterialLine(item, 1))
+    }
+  })
   pickerOpen.value = false
 }
 

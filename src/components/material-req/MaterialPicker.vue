@@ -16,17 +16,22 @@
           v-for="item in filtered"
           :key="item.id"
           class="picker-row"
-          @tap="selectItem(item)"
+          :class="{ on: isSelected(item) }"
+          @tap="toggleItem(item)"
         >
+          <view class="check-box" :class="{ on: isSelected(item) }">{{ isSelected(item) ? '✓' : '' }}</view>
           <view class="picker-info">
             <text class="picker-name">{{ item.name }}</text>
             <text class="picker-meta">{{ item.code }} · {{ item.spec || '—' }}</text>
             <text v-if="item.drawingNo" class="picker-drawing">图号：{{ item.drawingNo }}</text>
           </view>
-          <text class="picker-add">添加</text>
         </view>
         <view v-if="!filtered.length" class="empty">暂无匹配物料</view>
       </scroll-view>
+      <view class="picker-foot">
+        <text class="picked-count">已选 {{ selected.length }} 项</text>
+        <button class="confirm-btn" @tap="confirmSelect">确定添加</button>
+      </view>
     </view>
   </view>
 </template>
@@ -38,11 +43,29 @@ import { searchProductMaterials } from '@/mock/productMaterialInfo'
 const emit = defineEmits(['select', 'close'])
 
 const keyword = ref('')
+/** 已勾选物料，搜索换页后仍保留 */
+const selected = ref([])
 
 const filtered = computed(() => searchProductMaterials(keyword.value).slice(0, 50))
 
-function selectItem(item) {
-  emit('select', item)
+function isSelected(item) {
+  return selected.value.some((row) => row.id === item.id)
+}
+
+/** 点一行只切换勾选，不立刻写入领料明细 */
+function toggleItem(item) {
+  const index = selected.value.findIndex((row) => row.id === item.id)
+  if (index >= 0) selected.value.splice(index, 1)
+  else selected.value.push(item)
+}
+
+/** 一次把勾选的物料交给领料页 */
+function confirmSelect() {
+  if (!selected.value.length) {
+    uni.showToast({ title: '请选择物料', icon: 'none' })
+    return
+  }
+  emit('select', selected.value.slice())
 }
 </script>
 
@@ -104,10 +127,36 @@ $primary: #1677ff;
 
 .picker-row {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  gap: 16rpx;
   padding: 24rpx 0;
   border-bottom: 1rpx solid #f0f0f0;
+}
+
+.picker-row.on {
+  background: #f7fbff;
+}
+
+.check-box {
+  flex-shrink: 0;
+  width: 36rpx;
+  height: 36rpx;
+  border: 2rpx solid #c9cdd4;
+  border-radius: 6rpx;
+  text-align: center;
+  line-height: 32rpx;
+  font-size: 24rpx;
+  color: #fff;
+}
+
+.check-box.on {
+  background: $primary;
+  border-color: $primary;
+}
+
+.picker-info {
+  flex: 1;
+  min-width: 0;
 }
 
 .picker-name {
@@ -130,11 +179,32 @@ $primary: #1677ff;
   margin-top: 4rpx;
 }
 
-.picker-add {
-  color: $primary;
-  font-size: 26rpx;
+.picker-foot {
   flex-shrink: 0;
-  margin-left: 16rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid #f0f0f0;
+}
+
+.picked-count {
+  font-size: 26rpx;
+  color: #595959;
+}
+
+.confirm-btn {
+  margin: 0;
+  min-width: 220rpx;
+  height: 72rpx;
+  line-height: 72rpx;
+  padding: 0 28rpx;
+  font-size: 28rpx;
+  color: #fff;
+  background: $primary;
+  border-radius: 12rpx;
+  border: none;
 }
 
 .empty {

@@ -204,10 +204,15 @@ function removeLine(index) {
   lines.value.splice(index, 1)
 }
 
-function onPickMaterial(item) {
-  const manualLine = createManualMaterialLine(item, 1)
-  const merged = mergeMaterialLinesWithSources([...lines.value, manualLine])
-  lines.value = merged
+/** 多选确认后逐条并入合并明细，同编码按来源工单规则合并 */
+function onPickMaterial(items) {
+  const list = Array.isArray(items) ? items : [items]
+  let next = lines.value
+  list.forEach((item) => {
+    const manualLine = createManualMaterialLine(item, 1)
+    next = mergeMaterialLinesWithSources([...next, manualLine])
+  })
+  lines.value = next
   pickerOpen.value = false
 }
 
