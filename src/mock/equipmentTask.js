@@ -8,7 +8,7 @@ export {
   getEqBizTypeMeta,
   loadEquipmentState,
   saveEquipmentState,
-  importEquipmentStateFromWeb,
+  ensureEquipmentDemoSeed,
   getEquipmentTaskList,
   getEquipmentTaskTabCounts,
   getEquipmentPendingCounts,

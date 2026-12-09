@@ -9,6 +9,11 @@ import {
   isRepairActionable,
   resolveOperatorName,
 } from '@/utils/equipmentTaskVisibility'
+import {
+  MOBILE_EQUIPMENT_SEED_KEY,
+  MOBILE_EQUIPMENT_SEED_VERSION,
+  createMobileEquipmentDemoState,
+} from '@/mock/equipmentTaskSeed'
 
 export const EQUIPMENT_STORAGE_KEY = 'i_doms_equipment_v1'
 
@@ -141,50 +146,35 @@ export function saveEquipmentState(state) {
 }
 
 /**
- * 将 WEB 同源 JSON 写入小程序存储（H5 跨端口导入用）
- * @param {object|string} payload equipment state 或整包 { equipment, employeeGroups }
+ * 确保小程序有演示设备任务数据（覆盖各状态；版本变化时重种）
+ * @param {{ force?: boolean }} opts
  */
-export function importEquipmentStateFromWeb(payload) {
-  let data = payload
-  if (typeof payload === 'string') {
+export function ensureEquipmentDemoSeed({ force = false } = {}) {
+  let flag = ''
+  try {
+    flag = String(uni.getStorageSync(MOBILE_EQUIPMENT_SEED_KEY) || '')
+  } catch {
+    /* ignore */
+  }
+  if (!flag) {
     try {
-      data = JSON.parse(payload)
+      if (typeof localStorage !== 'undefined') {
+        flag = localStorage.getItem(MOBILE_EQUIPMENT_SEED_KEY) || ''
+      }
     } catch {
-      return { ok: false, message: 'JSON 解析失败' }
+      /* ignore */
     }
   }
-  if (!data || typeof data !== 'object') return { ok: false, message: '数据为空' }
-
-  const equipment =
-    data.equipment ||
-    (Array.isArray(data.inspectionTasks) || Array.isArray(data.maintainOrders) ? data : null) ||
-    data.data
-  if (!equipment || typeof equipment !== 'object') {
-    return { ok: false, message: '缺少设备数据（i_doms_equipment_v1）' }
+  if (!force && flag === MOBILE_EQUIPMENT_SEED_VERSION) {
+    const cur = loadEquipmentState()
+    if ((cur.inspectionTasks || []).length || (cur.maintainOrders || []).length) {
+      return false
+    }
   }
-  const merged = { ...emptyState(), ...equipment }
-  saveEquipmentState(merged)
-
-  if (data.employeeGroups != null) {
-    const groupsText =
-      typeof data.employeeGroups === 'string'
-        ? data.employeeGroups
-        : JSON.stringify(
-            Array.isArray(data.employeeGroups)
-              ? { groups: data.employeeGroups }
-              : data.employeeGroups,
-          )
-    writeRawStorage('i_doms_employee_groups', groupsText)
-  }
-
-  const insp = (merged.inspectionTasks || []).length
-  const main = (merged.maintainOrders || []).length
-  const repair = (merged.repairOrders || []).length
-  return {
-    ok: true,
-    message: `已导入：点巡检工单 ${insp}、保养 ${main}、维修 ${repair}`,
-    counts: { insp, main, repair },
-  }
+  const seed = createMobileEquipmentDemoState()
+  saveEquipmentState(seed)
+  writeRawStorage(MOBILE_EQUIPMENT_SEED_KEY, MOBILE_EQUIPMENT_SEED_VERSION)
+  return true
 }
 
 function isCheckLineExecuted(status) {

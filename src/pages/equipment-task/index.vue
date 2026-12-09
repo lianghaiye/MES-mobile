@@ -9,9 +9,6 @@
         <text class="stat-num">{{ totalPending }}</text>
         <text class="stat-label">项待处理</text>
       </view>
-      <view class="hero-actions">
-        <view class="hero-btn" @tap.stop="importFromWeb">导入 WEB 数据</view>
-      </view>
     </view>
 
     <view class="group-block">
@@ -53,14 +50,15 @@ import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import {
   EQ_BIZ_TYPE_META,
+  ensureEquipmentDemoSeed,
   getEquipmentPendingCounts,
-  importEquipmentStateFromWeb,
 } from '@/mock/equipmentTask'
 
 const pendingMap = ref({})
 const totalPending = ref(0)
 
 function refresh() {
+  ensureEquipmentDemoSeed()
   const { map, total } = getEquipmentPendingCounts()
   pendingMap.value = map
   totalPending.value = total
@@ -70,46 +68,6 @@ function goList(type) {
   uni.navigateTo({
     url: `/pages/equipment-task/list?bizType=${encodeURIComponent(type)}`,
   })
-}
-
-/** H5：从剪贴板导入 WEB 导出的 JSON；微信端提示手动粘贴 */
-async function importFromWeb() {
-  try {
-    let text = ''
-    // #ifdef H5
-    if (navigator.clipboard?.readText) {
-      text = await navigator.clipboard.readText()
-    }
-    // #endif
-    if (!text) {
-      uni.showModal({
-        title: '导入 WEB 设备数据',
-        editable: true,
-        placeholderText: '粘贴 WEB 导出的 JSON',
-        success: (res) => {
-          if (!res.confirm) return
-          const raw = res.content || ''
-          const result = importEquipmentStateFromWeb(raw)
-          uni.showToast({
-            title: result.ok ? result.message : result.message || '导入失败',
-            icon: result.ok ? 'none' : 'none',
-            duration: 2500,
-          })
-          if (result.ok) refresh()
-        },
-      })
-      return
-    }
-    const result = importEquipmentStateFromWeb(text)
-    uni.showToast({
-      title: result.ok ? result.message : result.message || '导入失败',
-      icon: 'none',
-      duration: 2500,
-    })
-    if (result.ok) refresh()
-  } catch (e) {
-    uni.showToast({ title: '读取剪贴板失败，请用弹窗粘贴', icon: 'none' })
-  }
 }
 
 onShow(() => refresh())
@@ -190,20 +148,6 @@ onShow(() => refresh())
 .stat-label {
   font-size: 22rpx;
   color: rgba(255, 255, 255, 0.85);
-}
-
-.hero-actions {
-  position: relative;
-  margin-top: 20rpx;
-}
-
-.hero-btn {
-  display: inline-block;
-  padding: 10rpx 24rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid rgba(255, 255, 255, 0.55);
-  font-size: 22rpx;
-  color: #fff;
 }
 
 .group-block {

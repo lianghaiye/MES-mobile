@@ -51,6 +51,7 @@ import { onLoad, onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import StatusTag from '@/components/StatusTag.vue'
 import {
   EQ_BIZ_TYPE,
+  ensureEquipmentDemoSeed,
   getEqBizTypeMeta,
   getEquipmentTaskList,
   getEquipmentTaskTabCounts,
@@ -144,6 +145,7 @@ function syncNavTitle() {
 }
 
 function loadList() {
+  ensureEquipmentDemoSeed()
   tick.value += 1
 }
 
