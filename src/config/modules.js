@@ -19,6 +19,15 @@ export const workbenchModules = [
     placeholder: false,
   },
   {
+    key: 'equipment-task',
+    title: '设备任务',
+    desc: '点巡保修 · 现场执行',
+    icon: '⚙️',
+    color: '#1677ff',
+    path: '/pages/equipment-task/index',
+    placeholder: false,
+  },
+  {
     key: 'process-report',
     title: '工序报工',
     desc: '工单报工与快速报工',

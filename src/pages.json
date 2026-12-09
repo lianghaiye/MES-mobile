@@ -75,6 +75,31 @@
       }
     },
     {
+      "path": "pages/equipment-task/index",
+      "style": {
+        "navigationBarTitleText": "设备任务"
+      }
+    },
+    {
+      "path": "pages/equipment-task/list",
+      "style": {
+        "navigationBarTitleText": "设备任务列表",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/equipment-task/detail",
+      "style": {
+        "navigationBarTitleText": "任务详情"
+      }
+    },
+    {
+      "path": "pages/equipment-task/execute",
+      "style": {
+        "navigationBarTitleText": "执行任务"
+      }
+    },
+    {
       "path": "pages/process-report/index",
       "style": {
         "navigationBarTitleText": "工序报工",

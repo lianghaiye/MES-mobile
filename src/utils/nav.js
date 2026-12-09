@@ -26,6 +26,16 @@ export function statusColor(status) {
     待审核: '#fa8c16',
     已审核: '#52c41a',
     已拒绝: '#ff4d4f',
+    // 设备任务
+    待执行: '#1677ff',
+    部分完成: '#fa8c16',
+    异常: '#ff4d4f',
+    待观察: '#faad14',
+    作废: '#8c8c8c',
+    已作废: '#8c8c8c',
+    待派工: '#1677ff',
+    维修中: '#722ed1',
+    待验收: '#fa8c16',
   }
   return map[status] || '#8c8c8c'
 }
