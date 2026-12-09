@@ -38,10 +38,19 @@ export function resolveOperatorName(user = getUser()) {
   return resolveWorkerDisplayName(user) || resolveExecutorNames(user)[0] || '工人'
 }
 
+/** 派工对象可能是「张三、李四」多人串，拆开后任一命中即可 */
+function splitPeople(value) {
+  return String(value || '')
+    .split(/[,，、;；/\\|]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
 function namesHit(names, value) {
-  const v = String(value || '').trim()
-  if (!v || !names.length) return false
-  return names.includes(v)
+  if (!names?.length) return false
+  const targets = splitPeople(value)
+  if (!targets.length) return false
+  return targets.some((t) => names.includes(t))
 }
 
 /**

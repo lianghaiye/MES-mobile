@@ -13,6 +13,7 @@ export {
   getEquipmentTaskTabCounts,
   getEquipmentPendingCounts,
   getEquipmentTaskById,
+  listPatrolRouteProgress,
   submitCheckTask,
   submitMaintainTask,
   claimRepairOrder,

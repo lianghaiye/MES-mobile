@@ -7,6 +7,15 @@
         :placeholder="searchPlaceholder"
         confirm-type="search"
       />
+      <view class="scan-btn" hover-class="scan-btn--active" @tap="onScan">
+        <text class="scan-icon">📷</text>
+        <text class="scan-label">扫一扫</text>
+      </view>
+    </view>
+
+    <view v-if="deviceCodeFilter" class="device-filter-chip">
+      <text class="chip-text">设备 {{ deviceCodeFilter }}</text>
+      <text class="chip-clear" @tap="clearDeviceFilter">清除</text>
     </view>
 
     <scroll-view scroll-x class="tabs">
@@ -23,8 +32,20 @@
     </scroll-view>
 
     <view v-if="!list.length" class="empty">
-      <text class="empty-title">暂无{{ currentMeta?.title || '设备' }}任务</text>
-      <text class="empty-tip">请先在 WEB 端生成并派工；H5 同域可与 WEB 数据互通</text>
+      <text class="empty-title">
+        {{
+          deviceCodeFilter
+            ? `设备 ${deviceCodeFilter} 暂无您的${currentMeta?.title || '设备'}任务`
+            : `暂无${currentMeta?.title || '设备'}任务`
+        }}
+      </text>
+      <text class="empty-tip">
+        {{
+          deviceCodeFilter
+            ? '可清除设备筛选，或确认该设备已派工给当前执行人'
+            : '可扫设备二维码快速筛选；演示数据进「设备任务」首页自动加载'
+        }}
+      </text>
     </view>
 
     <view v-for="item in list" :key="item.id" class="card" @tap="goDetail(item)">
@@ -56,19 +77,27 @@ import {
   getEquipmentTaskList,
   getEquipmentTaskTabCounts,
   isLinePending,
+  listPatrolRouteProgress,
 } from '@/mock/equipmentTask'
+import { parseDeviceQrPayload } from '@/utils/equipmentDeviceQr'
 
 const keyword = ref('')
+const deviceCodeFilter = ref('')
 const bizType = ref(EQ_BIZ_TYPE.INSPECTION)
 const statusFilter = ref('pending')
 const tick = ref(0)
 
 const currentMeta = computed(() => getEqBizTypeMeta(bizType.value))
 
+const listFilters = computed(() => ({
+  deviceCode: deviceCodeFilter.value.trim(),
+}))
+
 const counts = computed(() => {
   void tick.value
   void keyword.value
-  return getEquipmentTaskTabCounts(bizType.value)
+  void deviceCodeFilter.value
+  return getEquipmentTaskTabCounts(bizType.value, listFilters.value)
 })
 
 const statusTabs = computed(() => [
@@ -87,6 +116,7 @@ const list = computed(() => {
     bizType: bizType.value,
     statusTab: statusFilter.value,
     keyword: keyword.value.trim(),
+    ...listFilters.value,
   })
 })
 
@@ -111,6 +141,17 @@ function displayStatus(item) {
   return item.status || '—'
 }
 
+function assignDisplay(item) {
+  const at = item.assignType || 'person'
+  if (at === 'group') {
+    return item.groupName ? `班组：${item.groupName}` : '班组'
+  }
+  if (at === 'device_owner' || at === 'deviceOwner') {
+    return item.executor ? `设备负责人：${item.executor}` : '设备负责人'
+  }
+  return item.executor || item.assigneeName || '—'
+}
+
 function summaryRows(item) {
   if (bizType.value === EQ_BIZ_TYPE.REPAIR) {
     return [
@@ -120,15 +161,42 @@ function summaryRows(item) {
       { label: '维修人', value: item.handler || '待接单' },
     ]
   }
+  // 巡检工单（多站聚合）
+  if (bizType.value === EQ_BIZ_TYPE.PATROL && item.isPatrolOrder) {
+    const rows = [
+      { label: '路线', value: item.routeName || '—' },
+      { label: '计划日期', value: item.planDate || '—' },
+      { label: '执行人', value: assignDisplay(item) },
+      {
+        label: '进度',
+        value: `${item.doneCount || 0}/${item.stopCount || 0} · ${item.deviceName || ''}`,
+      },
+    ]
+    return rows
+  }
   const rows = [
     { label: '设备', value: `${item.deviceCode || ''} ${item.deviceName || ''}`.trim() || '—' },
     { label: '计划日期', value: item.planDate || '—' },
+    { label: '执行人', value: assignDisplay(item) },
   ]
   if (bizType.value === EQ_BIZ_TYPE.MAINTAIN) {
     rows.push({ label: '保养类型', value: item.maintainType || '—' })
     rows.push({ label: '方案', value: item.planName || '—' })
   } else {
     rows.push({ label: '方案', value: item.standardName || item.planName || '—' })
+  }
+  if (bizType.value === EQ_BIZ_TYPE.PATROL && item.routeName) {
+    rows.push({ label: '路线', value: item.routeName })
+  }
+  if (bizType.value === EQ_BIZ_TYPE.PATROL && item.routeStopSeq) {
+    rows.push({
+      label: '站点',
+      value: `${item.routeStopSeq}/${item.routeStopCount || '—'}`,
+    })
+    rows.push({
+      label: '方式',
+      value: item.requireCheckItems ? '填表' : '打卡',
+    })
   }
   if (item.sheetConclusion) {
     rows.push({ label: '结论', value: item.sheetConclusion })
@@ -149,19 +217,132 @@ function loadList() {
   tick.value += 1
 }
 
+function applyDeviceFilter(code) {
+  const c = String(code || '').trim()
+  if (!c) return
+  deviceCodeFilter.value = c
+  keyword.value = ''
+  statusFilter.value = 'pending'
+  tick.value += 1
+  const pending = getEquipmentTaskList({
+    bizType: bizType.value,
+    statusTab: 'pending',
+    deviceCode: c,
+  })
+  if (!pending.length) {
+    uni.showToast({
+      title: `未找到设备 ${c} 的待办任务`,
+      icon: 'none',
+      duration: 2200,
+    })
+    return
+  }
+  if (pending.length === 1) {
+    uni.showToast({ title: `已定位 1 条待办`, icon: 'none' })
+    setTimeout(() => goExecute(pending[0]), 350)
+    return
+  }
+  uni.showToast({ title: `找到 ${pending.length} 条待办`, icon: 'none' })
+}
+
+function clearDeviceFilter() {
+  deviceCodeFilter.value = ''
+  tick.value += 1
+}
+
+function onScan() {
+  uni.scanCode({
+    onlyFromCamera: false,
+    scanType: ['qrCode', 'barCode'],
+    success: (res) => {
+      const parsed = parseDeviceQrPayload(res?.result)
+      if (!parsed.ok) {
+        uni.showToast({ title: parsed.message || '无法识别设备码', icon: 'none' })
+        return
+      }
+      applyDeviceFilter(parsed.code)
+    },
+    fail: (err) => {
+      const msg = err?.errMsg || ''
+      if (/cancel/i.test(msg)) return
+      // H5 / 无摄像头：手输设备编码兜底
+      uni.showModal({
+        title: '扫码不可用，请输入设备编码',
+        editable: true,
+        placeholderText: '如 EQ-CNC-001',
+        success: (r) => {
+          if (!r.confirm) return
+          const parsed = parseDeviceQrPayload(r.content || '')
+          if (!parsed.ok) {
+            uni.showToast({ title: parsed.message || '编码无效', icon: 'none' })
+            return
+          }
+          applyDeviceFilter(parsed.code)
+        },
+      })
+    },
+  })
+}
+
+function goPatrolRoute(item, lineId = '') {
+  const orderId = item.orderId || item.id
+  const q = lineId ? `&lineId=${lineId}` : ''
+  uni.navigateTo({
+    url: `/pages/equipment-task/patrol-route?orderId=${orderId}${q}`,
+  })
+}
+
 function goDetail(item) {
+  if (bizType.value === EQ_BIZ_TYPE.PATROL && (item.isPatrolOrder || item.routeId)) {
+    goPatrolRoute(item)
+    return
+  }
   uni.navigateTo({
     url: `/pages/equipment-task/detail?id=${item.id}&bizType=${encodeURIComponent(bizType.value)}`,
   })
 }
 
 function goExecute(item) {
+  // 挂路线巡检：先进总览，再点站点执行
+  if (bizType.value === EQ_BIZ_TYPE.PATROL && item.isPatrolOrder) {
+    const code = String(deviceCodeFilter.value || '')
+      .trim()
+      .toLowerCase()
+    if (code && item.orderId) {
+      const prog = listPatrolRouteProgress(item.orderId)
+      const match = (prog.stops || []).find(
+        (s) =>
+          String(s.deviceCode || '')
+            .trim()
+            .toLowerCase() === code &&
+          (!s.status || s.status === '待执行'),
+      )
+      if (match?.id) {
+        // 扫到该设备：直达本站执行；提交后 redirect 回路线总览
+        uni.navigateTo({
+          url: `/pages/equipment-task/execute?id=${match.id}&bizType=${encodeURIComponent(
+            EQ_BIZ_TYPE.PATROL,
+          )}&orderId=${item.orderId}`,
+        })
+        return
+      }
+    }
+    goPatrolRoute(item)
+    return
+  }
+  if (bizType.value === EQ_BIZ_TYPE.PATROL && item.routeId && item.orderId) {
+    goPatrolRoute(item, item.id)
+    return
+  }
   uni.navigateTo({
     url: `/pages/equipment-task/execute?id=${item.id}&bizType=${encodeURIComponent(bizType.value)}`,
   })
 }
 
-watch(bizType, () => syncNavTitle())
+watch(bizType, () => {
+  clearDeviceFilter()
+  syncNavTitle()
+})
 
 onLoad((query) => {
   const t = decodeURIComponent(query.bizType || '')
@@ -170,6 +351,8 @@ onLoad((query) => {
   } else {
     bizType.value = EQ_BIZ_TYPE.INSPECTION
   }
+  const code = String(query.deviceCode || query.code || '').trim()
+  if (code) applyDeviceFilter(code)
   syncNavTitle()
 })
 
@@ -187,15 +370,69 @@ onPullDownRefresh(() => {
 }
 
 .search-bar {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
   margin-bottom: 16rpx;
 }
 
 .search-input {
+  flex: 1;
+  min-width: 0;
   height: 72rpx;
   padding: 0 24rpx;
   background: $bg-card;
   border-radius: 12rpx;
   font-size: 28rpx;
+}
+
+.scan-btn {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 96rpx;
+  height: 72rpx;
+  background: $bg-card;
+  border-radius: 12rpx;
+}
+
+.scan-btn--active {
+  opacity: 0.75;
+}
+
+.scan-icon {
+  font-size: 28rpx;
+  line-height: 1;
+}
+
+.scan-label {
+  margin-top: 2rpx;
+  font-size: 20rpx;
+  color: #1677ff;
+}
+
+.device-filter-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16rpx;
+  padding: 12rpx 20rpx;
+  background: #e6f4ff;
+  border-radius: 12rpx;
+}
+
+.chip-text {
+  font-size: 26rpx;
+  color: #1677ff;
+  font-weight: 500;
+}
+
+.chip-clear {
+  font-size: 24rpx;
+  color: rgba(0, 0, 0, 0.45);
+  padding: 4rpx 8rpx;
 }
 
 .tabs {

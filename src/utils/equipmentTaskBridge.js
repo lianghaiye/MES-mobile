@@ -249,37 +249,30 @@ function nextRepairNo(state) {
   return `WX${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${String(n).padStart(3, '0')}`
 }
 
+function mapCheckItem(it, i = 0) {
+  return {
+    ...it,
+    id: it.id || `item-${i + 1}`,
+    name: it.name || `项目${i + 1}`,
+    checkType: it.checkType || (it.type === 'number' ? '数值' : '勾选'),
+    standard: it.standard || it.standardText || '',
+    required: it.required !== false,
+  }
+}
+
 function resolveStandardItems(state, standardId, line) {
   if (Array.isArray(line?.items) && line.items.length) {
-    return line.items.map((it, i) => ({
-      id: it.id || `item-${i + 1}`,
-      name: it.name || `项目${i + 1}`,
-      checkType: it.checkType || (it.type === 'number' ? '数值' : '勾选'),
-      standard: it.standard || it.standardText || '',
-      required: it.required !== false,
-    }))
+    return line.items.map(mapCheckItem)
   }
   const std = (state.standards || []).find((s) => s.id === standardId)
   if (std?.items?.length) {
-    return std.items.map((it, i) => ({
-      id: it.id || `item-${i + 1}`,
-      name: it.name || `项目${i + 1}`,
-      checkType: it.checkType || '勾选',
-      standard: it.standard || '',
-      required: it.required !== false,
-    }))
+    return std.items.map(mapCheckItem)
   }
   if (std?.itemIds?.length) {
     const fromLegacy = std.itemIds
       .map((id) => (state.inspectionItems || []).find((i) => i.id === id))
       .filter(Boolean)
-      .map((i) => ({
-        id: i.id,
-        name: i.name,
-        checkType: i.checkType || '勾选',
-        standard: i.standard || '',
-        required: true,
-      }))
+      .map(mapCheckItem)
     if (fromLegacy.length) return fromLegacy
   }
   return [
@@ -287,8 +280,14 @@ function resolveStandardItems(state, standardId, line) {
       id: 'default-1',
       name: '常规检查',
       checkType: '勾选',
+      judgeRule: 'manual',
       standard: '目视合格',
       required: true,
+      manualOptionItems: [
+        { value: '正常', result: 'pass' },
+        { value: '异常', result: 'fail' },
+        { value: '待观察', result: 'partial' },
+      ],
     },
   ]
 }
@@ -315,6 +314,12 @@ function flattenCheckLines(state, bizScope) {
         assigneeName: order.assigneeName,
         groupId: order.groupId,
         groupName: order.groupName,
+        routeId: line.routeId || order.routeId || '',
+        routeName: line.routeName || order.routeName || '',
+        routeStopSeq: Number(line.routeStopSeq) || 0,
+        routeStopCount: Number(line.routeStopCount) || 0,
+        requireCheckItems: line.requireCheckItems === true,
+        requireScan: line.requireScan !== false,
         taskSource: order.taskSource || '',
         creator: order.creator || '',
         createdAt: order.createdAt || '',
@@ -365,20 +370,83 @@ function listBucketStatus(row, bizType) {
     if (s === REPAIR_PENDING || s === REPAIR_DOING) return 'pending'
     return 'other'
   }
+  if (row.isPatrolOrder) {
+    if (row.orderStatus === '已作废' || row.status === '已作废') return 'other'
+    return row.hasPending ? 'pending' : 'done'
+  }
   const s = row.status
   if (s === LINE_PENDING || !s) return 'pending'
   if (s === LINE_VOIDED) return 'other'
   return 'done'
 }
 
+/** 挂路线的巡检：列表按工单聚合（一台任务多站），不按站点拆多条 */
+function collapsePatrolOrderRows(lineRows) {
+  const byOrder = new Map()
+  const singles = []
+  for (const r of lineRows) {
+    const oid = r.orderId || r._order?.id
+    const routeId = r.routeId || r._order?.routeId
+    if (!oid || !routeId) {
+      singles.push(r)
+      continue
+    }
+    if (!byOrder.has(oid)) byOrder.set(oid, [])
+    byOrder.get(oid).push(r)
+  }
+  const collapsed = []
+  for (const [, lines] of byOrder) {
+    const sample = lines[0]
+    const order = sample._order || {}
+    const allLines = Array.isArray(order.lines) && order.lines.length ? order.lines : lines
+    const pendingLines = allLines.filter((l) => !l.status || l.status === LINE_PENDING)
+    const doneLines = allLines.filter((l) => l.status && l.status !== LINE_PENDING)
+    const next = pendingLines
+      .slice()
+      .sort((a, b) => (Number(a.routeStopSeq) || 0) - (Number(b.routeStopSeq) || 0))[0]
+    collapsed.push({
+      id: order.id || sample.orderId,
+      orderId: order.id || sample.orderId,
+      orderNo: order.orderNo || order.taskNo || sample.orderNo || '',
+      bizType: EQ_BIZ_TYPE.PATROL,
+      bizScope: '巡检',
+      isPatrolOrder: true,
+      hasPending: pendingLines.length > 0,
+      status: order.status || (pendingLines.length ? '待执行' : '已完成'),
+      orderStatus: order.status || '',
+      planDate: order.planDate || sample.planDate || '',
+      assignType: order.assignType || sample.assignType,
+      executor: order.executor || sample.executor || '',
+      groupName: order.groupName || sample.groupName || '',
+      routeId: order.routeId || sample.routeId || '',
+      routeName: order.routeName || sample.routeName || '',
+      doneCount: doneLines.length,
+      stopCount: allLines.length,
+      nextPendingId: next?.id || '',
+      deviceCode: '',
+      deviceName: `${allLines.length} 台设备`,
+      standardName: sample.standardName || '',
+      creator: order.creator || '',
+      createdAt: order.createdAt || '',
+      remark: order.remark || '',
+      _order: order,
+      _device: sample._device,
+    })
+  }
+  return [...collapsed, ...singles]
+}
+
 /**
- * @param {{ bizType: string, statusTab?: ''|'pending'|'done', keyword?: string }} filters
+ * @param {{ bizType: string, statusTab?: ''|'pending'|'done', keyword?: string, deviceCode?: string }} filters
  */
 export function getEquipmentTaskList(filters = {}) {
   const { names, myGroupNames } = getVisibilityContext()
   const state = loadEquipmentState()
   const bizType = filters.bizType || EQ_BIZ_TYPE.INSPECTION
   const keyword = String(filters.keyword || '')
+    .trim()
+    .toLowerCase()
+  const deviceCode = String(filters.deviceCode || '')
     .trim()
     .toLowerCase()
   const statusTab = filters.statusTab // '' | pending | done
@@ -392,6 +460,21 @@ export function getEquipmentTaskList(filters = {}) {
     rows = flattenCheckLines(state, '巡检').filter((r) =>
       isOrderVisibleToUser(r._order, r._device, names, myGroupNames),
     )
+    // 扫码设备：先按站点筛，再聚合成工单（含该设备的任务）
+    if (deviceCode) {
+      const hitOrderIds = new Set(
+        rows
+          .filter((r) => String(r.deviceCode || '').trim().toLowerCase() === deviceCode)
+          .map((r) => r.orderId)
+          .filter(Boolean),
+      )
+      rows = rows.filter(
+        (r) =>
+          hitOrderIds.has(r.orderId) ||
+          String(r.deviceCode || '').trim().toLowerCase() === deviceCode,
+      )
+    }
+    rows = collapsePatrolOrderRows(rows)
   } else if (bizType === EQ_BIZ_TYPE.MAINTAIN) {
     rows = flattenMaintainLines(state).filter((r) =>
       isOrderVisibleToUser(r._order, r._device, names, myGroupNames),
@@ -405,6 +488,11 @@ export function getEquipmentTaskList(filters = {}) {
         bizScope: '维修',
         actionable: isRepairActionable(r, names),
       }))
+  }
+
+  // 扫码设备：精确匹配编码（巡检已在上方按工单处理）
+  if (deviceCode && bizType !== EQ_BIZ_TYPE.PATROL) {
+    rows = rows.filter((r) => String(r.deviceCode || '').trim().toLowerCase() === deviceCode)
   }
 
   if (statusTab === 'pending') {
@@ -423,6 +511,7 @@ export function getEquipmentTaskList(filters = {}) {
         r.planName,
         r.standardName,
         r.handler,
+        r.routeName,
       ]
         .join(' ')
         .toLowerCase()
@@ -443,8 +532,8 @@ export function getEquipmentTaskList(filters = {}) {
   return rows.map(({ _order, _device, ...rest }) => rest)
 }
 
-export function getEquipmentTaskTabCounts(bizType) {
-  const all = getEquipmentTaskList({ bizType, statusTab: '' })
+export function getEquipmentTaskTabCounts(bizType, extra = {}) {
+  const all = getEquipmentTaskList({ bizType, statusTab: '', ...extra })
   return {
     all: all.length,
     pending: all.filter((r) => listBucketStatus(r, bizType) === 'pending').length,
@@ -532,11 +621,75 @@ export function getEquipmentTaskById(bizType, id) {
       assignType: order.assignType,
       groupName: order.groupName,
       orderExecutor: order.executor,
+      routeId: line.routeId || order.routeId || '',
+      routeName: line.routeName || order.routeName || '',
+      routeStopSeq: Number(line.routeStopSeq) || 0,
+      routeStopCount: Number(line.routeStopCount) || 0,
+      requireCheckItems: line.requireCheckItems === true,
+      requireScan: line.requireScan !== false && !!(line.routeId || order.routeId),
       items,
       results: line.results || [],
     }
   }
   return null
+}
+
+/**
+ * 同一巡检工单下的路线站点进度（按 routeStopSeq）
+ * @returns {{ orderId: string, routeName: string, stops: object[], nextPendingId?: string }}
+ */
+export function listPatrolRouteProgress(orderId, currentLineId = '') {
+  const state = loadEquipmentState()
+  const order = (state.inspectionTasks || []).find((o) => o.id === orderId)
+  if (!order || order.bizScope !== '巡检') {
+    return { orderId: '', routeName: '', stops: [], nextPendingId: '' }
+  }
+  const stops = (order.lines || [])
+    .slice()
+    .sort((a, b) => (Number(a.routeStopSeq) || 0) - (Number(b.routeStopSeq) || 0))
+    .map((l) => ({
+      id: l.id,
+      deviceCode: l.deviceCode || '',
+      deviceName: l.deviceName || '',
+      status: l.status || '待执行',
+      routeStopSeq: Number(l.routeStopSeq) || 0,
+      requireCheckItems: l.requireCheckItems === true,
+      requireScan: l.requireScan !== false,
+      sheetConclusion: l.sheetConclusion || '',
+      disposition: l.disposition || '',
+      markAsWatch: !!l.markAsWatch,
+      affectProduction: !!l.affectProduction,
+      severeAbnormal: !!l.severeAbnormal,
+      repairOrderId: l.repairOrderId || '',
+      repairOrderNo: l.repairOrderNo || '',
+      executor: l.executor || '',
+      executedAt: l.executedAt || '',
+      standardName: l.standardName || '',
+      results: Array.isArray(l.results) ? l.results : [],
+      isCurrent: l.id === currentLineId,
+    }))
+  const next = stops.find(
+    (s) => s.id !== currentLineId && (s.status === '待执行' || !s.status),
+  )
+  const done = stops.filter((s) => s.status && s.status !== '待执行').length
+  return {
+    orderId: order.id,
+    orderNo: order.orderNo || order.taskNo || '',
+    planDate: order.planDate || '',
+    orderStatus: order.status || '',
+    routeId: order.routeId || '',
+    routeName: order.routeName || stops[0]?.routeName || '',
+    remark: order.remark || '',
+    creator: order.creator || '',
+    createdAt: order.createdAt || '',
+    assignType: order.assignType,
+    executor: order.executor || '',
+    groupName: order.groupName || '',
+    doneCount: done,
+    stopCount: stops.length,
+    stops,
+    nextPendingId: next?.id || '',
+  }
 }
 
 function normalizeItemConclusion(raw) {
@@ -564,30 +717,54 @@ export function submitCheckTask(lineId, payload = {}) {
 
   const isPatrol = order.bizScope === '巡检'
   const items = resolveStandardItems(state, line.standardId, line)
-  const resultMap = payload.results || {}
-  const results = items.map((item) => {
-    const r = resultMap[item.id] || {}
-    const conclusion = normalizeItemConclusion(r.conclusion != null ? r.conclusion : r)
-    return {
-      itemId: item.id,
-      name: item.name,
-      checkType: item.checkType,
-      standard: item.standard,
-      conclusion,
-      optionValue: r.optionValue || '',
-      ok: conclusion === '正常',
-      value: r.value ?? '',
-      note: String(r.note || '').trim(),
+  const quickMode =
+    !!payload.quickMode || (isPatrol && line.requireCheckItems === false && !!line.routeId)
+  let results = []
+  if (quickMode) {
+    const conclusion = normalizeItemConclusion(payload.quickConclusion || '正常')
+    const note = String(payload.quickNote || payload.remark || '').trim()
+    if ((conclusion === '异常' || conclusion === '待观察') && !note) {
+      return { ok: false, message: '请填写异常说明' }
     }
-  })
+    results = [
+      {
+        itemId: 'route-checkin',
+        name: '到站确认',
+        checkType: '勾选',
+        standard: '目视正常即可通过',
+        conclusion,
+        optionValue: conclusion,
+        ok: conclusion === '正常',
+        value: '',
+        note,
+      },
+    ]
+  } else {
+    const resultMap = payload.results || {}
+    results = items.map((item) => {
+      const r = resultMap[item.id] || {}
+      const conclusion = normalizeItemConclusion(r.conclusion != null ? r.conclusion : r)
+      return {
+        itemId: item.id,
+        name: item.name,
+        checkType: item.checkType,
+        standard: item.standard,
+        conclusion,
+        optionValue: r.optionValue || '',
+        ok: conclusion === '正常',
+        value: r.value ?? '',
+        note: String(r.note || '').trim(),
+      }
+    })
+    const missingNote = results.find(
+      (r) => (r.conclusion === '异常' || r.conclusion === '待观察') && !r.note,
+    )
+    if (missingNote) {
+      return { ok: false, message: `「${missingNote.name}」为${missingNote.conclusion}，请填写现象说明` }
+    }
+  }
   const hasAbnormal = results.some((r) => r.conclusion === '异常')
   const hasWatch = results.some((r) => r.conclusion === '待观察')
-  const missingNote = results.find(
-    (r) => (r.conclusion === '异常' || r.conclusion === '待观察') && !r.note,
-  )
-  if (missingNote) {
-    return { ok: false, message: `「${missingNote.name}」为${missingNote.conclusion}，请填写现象说明` }
-  }
 
   const markAsWatch = hasAbnormal && !!payload.markAsWatch
   const createRepair = hasAbnormal && !markAsWatch && payload.createRepair !== false

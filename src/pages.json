@@ -100,6 +100,12 @@
       }
     },
     {
+      "path": "pages/equipment-task/patrol-route",
+      "style": {
+        "navigationBarTitleText": "巡检路线"
+      }
+    },
+    {
       "path": "pages/process-report/index",
       "style": {
         "navigationBarTitleText": "工序报工",
