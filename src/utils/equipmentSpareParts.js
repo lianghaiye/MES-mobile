@@ -4,12 +4,60 @@
 const DATA_KEY = 'i_doms_equipment_spare_parts_data_v1'
 
 const FALLBACK_PARTS = [
-  { id: 'eq-sp-1', code: 'BJ001', name: '切削液', spec: '水溶性', unit: 'L', status: '启用' },
-  { id: 'eq-sp-2', code: 'BJ002', name: '导电嘴', spec: '1.0mm', unit: '个', status: '启用' },
-  { id: 'eq-sp-3', code: 'BJ003', name: '锂基脂 EP2', spec: 'EP2', unit: 'kg', status: '启用' },
-  { id: 'eq-sp-4', code: 'BJ004', name: '轴承', spec: '6205-2RS', unit: '套', status: '启用' },
-  { id: 'eq-sp-5', code: 'BJ005', name: '密封圈', spec: 'Ø30', unit: '个', status: '启用' },
-  { id: 'eq-sp-6', code: 'BJ006', name: '滤芯', spec: '通用', unit: '个', status: '启用' },
+  {
+    id: 'eq-sp-1',
+    code: 'BJ001',
+    name: '切削液',
+    spec: '水溶性',
+    material: '合成液',
+    unit: 'L',
+    status: '启用',
+  },
+  {
+    id: 'eq-sp-2',
+    code: 'BJ002',
+    name: '导电嘴',
+    spec: '1.0mm',
+    material: '紫铜',
+    unit: '个',
+    status: '启用',
+  },
+  {
+    id: 'eq-sp-3',
+    code: 'BJ003',
+    name: '锂基脂 EP2',
+    spec: 'EP2',
+    material: '锂基',
+    unit: 'kg',
+    status: '启用',
+  },
+  {
+    id: 'eq-sp-4',
+    code: 'BJ004',
+    name: '轴承',
+    spec: '6205-2RS',
+    material: '轴承钢',
+    unit: '套',
+    status: '启用',
+  },
+  {
+    id: 'eq-sp-5',
+    code: 'BJ005',
+    name: '液压油',
+    spec: '46#',
+    material: '矿物油',
+    unit: 'L',
+    status: '启用',
+  },
+  {
+    id: 'eq-sp-6',
+    code: 'BJ006',
+    name: '密封圈',
+    spec: '通用',
+    material: '丁腈橡胶',
+    unit: '个',
+    status: '启用',
+  },
 ]
 
 function readStorageParts() {
@@ -54,6 +102,7 @@ export function listEnabledSparePartsForPick() {
     code: p.code || '',
     name: p.name || '',
     spec: p.spec || '',
+    material: p.material || '',
     unit: p.unit || '个',
     label: formatSparePartLabel(p),
   }))
