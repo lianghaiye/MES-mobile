@@ -846,7 +846,11 @@ export function submitCheckTask(lineId, payload = {}) {
   return { ok: true, repair, line }
 }
 
-/** 执行保养 */
+/**
+ * 执行保养（对齐 WEB executeMaintainOrder）
+ * - hasAbnormal / abnormalDisposition / faultDesc
+ * - createRepair 兼容旧入参 → disposition=repair
+ */
 export function submitMaintainTask(lineId, payload = {}) {
   const state = loadEquipmentState()
   const operator = resolveOperatorName(getUser())
@@ -875,58 +879,77 @@ export function submitMaintainTask(lineId, payload = {}) {
   }
   line.executor = payload.executor || operator
   line.executedAt = nowText()
-  line.remark = payload.remark || line.remark || ''
+  line.remark = payload.remark != null ? String(payload.remark) : line.remark || ''
 
-  const createRepair = !!payload.createRepair
+  const createRepairFlag = !!payload.createRepair
+  let disposition = String(payload.abnormalDisposition || payload.disposition || '').trim()
+  const hasAbnormal = !!payload.hasAbnormal || createRepairFlag || !!disposition
+  if (createRepairFlag) disposition = 'repair'
   const faultDesc = String(payload.faultDesc || '').trim()
   let repair = null
-  if (createRepair) {
-    if (!faultDesc) return { ok: false, message: '转维修时请填写故障描述' }
-    const device = (state.devices || []).find((d) => d.id === line.deviceId)
-    const row = {
-      id: `eq-ro-${Date.now()}`,
-      orderNo: nextRepairNo(state),
-      deviceId: line.deviceId,
-      deviceCode: line.deviceCode || device?.code || '',
-      deviceName: line.deviceName || device?.name || '',
-      source: '保养异常',
-      sourceOrderNo: order.orderNo || '',
-      faultDesc: `保养 ${order.orderNo || ''} / ${line.deviceCode || ''}：${faultDesc}`,
-      status: REPAIR_PENDING,
-      reporter: line.executor,
-      handler: '',
-      result: '',
-      sparePartIds: [],
-      spareUsages: [],
-      sparePartsExtra: '',
-      spareParts: '',
-      reportedAt: nowText(),
-      finishedAt: '',
-      closedAt: '',
-      remark: '',
-      checkLineId: line.id,
-      checkOrderId: order.id,
-      createdAt: nowText(),
-      updatedAt: nowText(),
-    }
-    state.repairOrders = state.repairOrders || []
-    state.repairOrders.unshift(row)
-    repair = row
-    line.status = LINE_ABNORMAL
-    line.disposition = 'repair'
-    line.repairOrderId = row.id
-    line.repairOrderNo = row.orderNo
-    if (
-      device &&
-      (device.status === '在用' || device.status === '闲置' || device.status === '故障')
-    ) {
-      device.status = '维修中'
-      device.updatedAt = nowText()
-    }
-  } else {
+
+  if (!hasAbnormal) {
     line.status = LINE_DONE
     line.disposition = ''
+    line.abnormalDesc = ''
+    line.repairOrderId = ''
+    line.repairOrderNo = ''
+  } else {
+    const valid = ['handled', 'watch', 'repair']
+    if (!valid.includes(disposition)) {
+      return { ok: false, message: '请选择异常处置方式' }
+    }
+    if (disposition === 'repair') {
+      if (!faultDesc) return { ok: false, message: '转维修时请填写异常描述' }
+      const device = (state.devices || []).find((d) => d.id === line.deviceId)
+      const row = {
+        id: `eq-ro-${Date.now()}`,
+        orderNo: nextRepairNo(state),
+        deviceId: line.deviceId,
+        deviceCode: line.deviceCode || device?.code || '',
+        deviceName: line.deviceName || device?.name || '',
+        source: '保养异常',
+        sourceOrderNo: order.orderNo || '',
+        faultDesc: `保养 ${order.orderNo || ''} / ${line.deviceCode || ''}：${faultDesc}`,
+        status: REPAIR_PENDING,
+        reporter: line.executor,
+        handler: '',
+        result: '',
+        resultPresets: [],
+        sparePartIds: [],
+        spareUsages: [],
+        sparePartsExtra: '',
+        spareParts: '',
+        reportedAt: nowText(),
+        finishedAt: '',
+        closedAt: '',
+        remark: '',
+        checkLineId: line.id,
+        checkOrderId: order.id,
+        createdAt: nowText(),
+        updatedAt: nowText(),
+      }
+      state.repairOrders = state.repairOrders || []
+      state.repairOrders.unshift(row)
+      repair = row
+      line.repairOrderId = row.id
+      line.repairOrderNo = row.orderNo
+      if (
+        device &&
+        (device.status === '在用' || device.status === '闲置' || device.status === '故障')
+      ) {
+        device.status = '维修中'
+        device.updatedAt = nowText()
+      }
+    } else {
+      line.repairOrderId = ''
+      line.repairOrderNo = ''
+    }
+    line.status = LINE_ABNORMAL
+    line.disposition = disposition
+    line.abnormalDesc = faultDesc
   }
+
   syncMaintainOrderHeader(order)
   saveEquipmentState(state)
   return { ok: true, repair, line }

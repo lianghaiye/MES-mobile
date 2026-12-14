@@ -200,7 +200,7 @@
       </template>
     </template>
 
-    <!-- 保养 -->
+    <!-- 保养（对齐 WEB：保养完成 / 发现异常 + 三种处置） -->
     <template v-else-if="isMaintain">
       <view class="card">
         <text class="section-title">保养项目</text>
@@ -214,22 +214,53 @@
         </view>
       </view>
       <view class="card">
-        <view class="switch-row">
-          <text>发现故障，转维修</text>
-          <switch
-            :checked="createRepair"
-            color="#1677ff"
-            @change="(e) => (createRepair = !!e.detail.value)"
-          />
+        <text class="section-title">保养结果</text>
+        <view class="seg">
+          <view
+            class="seg-item"
+            :class="{ active: maintainResultMode === 'ok' }"
+            @tap="maintainResultMode = 'ok'"
+          >
+            保养完成
+          </view>
+          <view
+            class="seg-item danger"
+            :class="{ active: maintainResultMode === 'abnormal' }"
+            @tap="maintainResultMode = 'abnormal'"
+          >
+            发现异常
+          </view>
         </view>
-        <view v-if="createRepair" class="field">
-          <text class="field-label"><text class="req">*</text>故障描述</text>
-          <textarea
-            v-model="faultDesc"
-            class="field-textarea"
-            placeholder="请描述故障现象"
-            :maxlength="200"
-          />
+        <view v-if="maintainResultMode === 'abnormal'" class="disposition-block">
+          <text class="disposition-label">请选择异常处置（可不转维修）</text>
+          <view
+            v-for="opt in MAINTAIN_ABNORMAL_DISPOSITION_OPTIONS"
+            :key="opt.value"
+            class="radio-row"
+            @tap="maintainDisposition = opt.value"
+          >
+            <view class="radio" :class="{ on: maintainDisposition === opt.value }" />
+            <text>{{ opt.label }}</text>
+          </view>
+          <view class="field" style="margin-top: 12rpx">
+            <text class="field-label">
+              <text
+                v-if="maintainDisposition === MAINTAIN_ABNORMAL_DISPOSITION.REPAIR"
+                class="req"
+              >*</text>
+              异常描述
+            </text>
+            <textarea
+              v-model="faultDesc"
+              class="field-textarea"
+              :placeholder="
+                maintainDisposition === MAINTAIN_ABNORMAL_DISPOSITION.REPAIR
+                  ? '请描述异常现象（转维修必填）'
+                  : '请描述异常现象（选填）'
+              "
+              :maxlength="200"
+            />
+          </view>
         </view>
       </view>
       <view class="card">
@@ -331,6 +362,10 @@
 import { ref, computed, watch } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import SparePartPicker from '@/components/equipment/SparePartPicker.vue'
+import {
+  MAINTAIN_ABNORMAL_DISPOSITION,
+  MAINTAIN_ABNORMAL_DISPOSITION_OPTIONS,
+} from '@/constants/equipmentMaintain'
 import { REPAIR_RESULT_PRESETS } from '@/constants/equipmentRepairPresets'
 import {
   EQ_BIZ_TYPE,
@@ -372,7 +407,9 @@ const maintainItems = ref([])
 const disposition = ref('repair')
 const affectProduction = ref(false)
 const severeAbnormal = ref(false)
-const createRepair = ref(false)
+/** 保养：ok | abnormal（对齐 WEB） */
+const maintainResultMode = ref('ok')
+const maintainDisposition = ref(MAINTAIN_ABNORMAL_DISPOSITION.HANDLED)
 const faultDesc = ref('')
 const remark = ref('')
 const repairResult = ref('')
@@ -818,6 +855,16 @@ function load() {
       name: it.name,
       done: it.done !== false,
     }))
+    remark.value = row.remark || ''
+    if (row.status === '异常') {
+      maintainResultMode.value = 'abnormal'
+      maintainDisposition.value = row.disposition || MAINTAIN_ABNORMAL_DISPOSITION.HANDLED
+      faultDesc.value = row.abnormalDesc || ''
+    } else {
+      maintainResultMode.value = 'ok'
+      maintainDisposition.value = MAINTAIN_ABNORMAL_DISPOSITION.HANDLED
+      faultDesc.value = ''
+    }
   }
   if (isRepair.value) {
     const presets = hydrateResultPresets(row)
@@ -919,13 +966,27 @@ async function onSubmit() {
         })
       }
     } else if (isMaintain.value) {
+      const hasAbnormal = maintainResultMode.value === 'abnormal'
+      if (hasAbnormal && !maintainDisposition.value) {
+        uni.showToast({ title: '请选择异常处置方式', icon: 'none' })
+        return
+      }
+      if (
+        hasAbnormal &&
+        maintainDisposition.value === MAINTAIN_ABNORMAL_DISPOSITION.REPAIR &&
+        !String(faultDesc.value || '').trim()
+      ) {
+        uni.showToast({ title: '转维修时请填写异常描述', icon: 'none' })
+        return
+      }
       const doneMap = {}
       maintainItems.value.forEach((it) => {
         doneMap[it.id] = !!it.done
       })
       res = submitMaintainTask(id.value, {
         doneMap,
-        createRepair: createRepair.value,
+        hasAbnormal,
+        abnormalDisposition: hasAbnormal ? maintainDisposition.value : '',
         faultDesc: faultDesc.value,
         remark: remark.value,
       })
@@ -959,7 +1020,11 @@ async function onSubmit() {
     if (record.value?.orderId) {
       refreshRouteProgress(record.value.orderId, id.value)
     }
-    uni.showToast({ title: '提交成功', icon: 'success' })
+    const okTitle =
+      isMaintain.value && res.repair?.orderNo
+        ? `已提交，维修单 ${res.repair.orderNo}`
+        : '提交成功'
+    uni.showToast({ title: okTitle, icon: 'success' })
     goNextStopOrBack()
   } finally {
     submitting.value = false

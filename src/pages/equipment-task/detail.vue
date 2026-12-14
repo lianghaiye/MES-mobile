@@ -121,18 +121,34 @@
             <text v-if="it.note">说明：{{ it.note }}</text>
           </view>
         </view>
-        <view v-if="record.sheetConclusion" class="conclusion-box">
-          <text class="label">点巡结论</text>
-          <text class="val">{{ record.sheetConclusion }}</text>
-        </view>
-        <view v-if="dispositionText(record) !== '—'" class="row">
-          <text class="label">异常处置</text>
-          <text class="val">{{ dispositionText(record) }}</text>
-        </view>
-        <view v-if="record.repairOrderNo" class="row">
-          <text class="label">维修单</text>
-          <text class="val">{{ record.repairOrderNo }}</text>
-        </view>
+        <template v-if="isMaintain">
+          <view v-if="maintainConclusionText" class="conclusion-box" :class="maintainConclusionTone">
+            <text class="label">保养结论</text>
+            <text class="val">{{ maintainConclusionText }}</text>
+          </view>
+          <view v-if="isMaintainAbnormal" class="row">
+            <text class="label">异常描述</text>
+            <text class="val">{{ record.abnormalDesc || '—' }}</text>
+          </view>
+          <view v-if="record.repairOrderNo" class="row">
+            <text class="label">维修单</text>
+            <text class="val">{{ record.repairOrderNo }}</text>
+          </view>
+        </template>
+        <template v-else>
+          <view v-if="record.sheetConclusion" class="conclusion-box">
+            <text class="label">点巡结论</text>
+            <text class="val">{{ record.sheetConclusion }}</text>
+          </view>
+          <view v-if="dispositionText(record) !== '—'" class="row">
+            <text class="label">异常处置</text>
+            <text class="val">{{ dispositionText(record) }}</text>
+          </view>
+          <view v-if="record.repairOrderNo" class="row">
+            <text class="label">维修单</text>
+            <text class="val">{{ record.repairOrderNo }}</text>
+          </view>
+        </template>
       </view>
     </template>
 
@@ -257,6 +273,10 @@ import {
   listPatrolRouteProgress,
   isLinePending,
 } from '@/mock/equipmentTask'
+import {
+  MAINTAIN_CONCLUSION,
+  resolveMaintainLineConclusion,
+} from '@/constants/equipmentMaintain'
 import { REPAIR_RESULT_PRESETS } from '@/constants/equipmentRepairPresets'
 
 const id = ref('')
@@ -284,6 +304,29 @@ const spareDisplayText = computed(() => {
       .join('；')
   }
   return row.spareParts || ''
+})
+
+const maintainConclusionText = computed(() =>
+  isMaintain.value ? resolveMaintainLineConclusion(record.value || {}) : '',
+)
+
+const isMaintainAbnormal = computed(() => {
+  const c = maintainConclusionText.value
+  return (
+    c === MAINTAIN_CONCLUSION.ABNORMAL_HANDLED ||
+    c === MAINTAIN_CONCLUSION.ABNORMAL_WATCH ||
+    c === MAINTAIN_CONCLUSION.ABNORMAL_REPAIR
+  )
+})
+
+const maintainConclusionTone = computed(() => {
+  const c = maintainConclusionText.value
+  if (c === MAINTAIN_CONCLUSION.ABNORMAL_REPAIR) return 'is-fail'
+  if (c === MAINTAIN_CONCLUSION.ABNORMAL_HANDLED || c === MAINTAIN_CONCLUSION.ABNORMAL_WATCH) {
+    return 'is-watch'
+  }
+  if (c === MAINTAIN_CONCLUSION.DONE) return 'is-pass'
+  return ''
 })
 
 function splitResultParts(text) {
