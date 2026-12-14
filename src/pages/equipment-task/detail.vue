@@ -215,8 +215,15 @@
         <text class="val-block">{{ record.faultDesc || '—' }}</text>
       </view>
       <view class="block-text">
+        <text class="label">处理结果项</text>
+        <view v-if="resultPresetTags.length" class="result-presets">
+          <text v-for="item in resultPresetTags" :key="item" class="result-preset on">{{ item }}</text>
+        </view>
+        <text v-else class="val-block">—</text>
+      </view>
+      <view class="block-text">
         <text class="label">处理结果</text>
-        <text class="val-block">{{ record.result || '—' }}</text>
+        <text class="val-block">{{ displayResultText || '—' }}</text>
       </view>
       <view v-if="spareDisplayText" class="block-text">
         <text class="label">备件消耗</text>
@@ -250,6 +257,7 @@ import {
   listPatrolRouteProgress,
   isLinePending,
 } from '@/mock/equipmentTask'
+import { REPAIR_RESULT_PRESETS } from '@/constants/equipmentRepairPresets'
 
 const id = ref('')
 const bizType = ref(EQ_BIZ_TYPE.INSPECTION)
@@ -257,6 +265,7 @@ const record = ref(null)
 const activeTab = ref('overview')
 const routeMeta = ref({})
 const routeStops = ref([])
+const repairPresetSet = new Set(REPAIR_RESULT_PRESETS)
 
 const isCheck = computed(
   () => bizType.value === EQ_BIZ_TYPE.INSPECTION || bizType.value === EQ_BIZ_TYPE.PATROL,
@@ -275,6 +284,37 @@ const spareDisplayText = computed(() => {
       .join('；')
   }
   return row.spareParts || ''
+})
+
+function splitResultParts(text) {
+  return String(text || '')
+    .split(/[；;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+const resultPresetTags = computed(() => {
+  const row = record.value
+  if (!row) return []
+  const saved = Array.isArray(row.resultPresets)
+    ? row.resultPresets.map((s) => String(s || '').trim()).filter((s) => repairPresetSet.has(s))
+    : []
+  if (saved.length) return saved
+  return splitResultParts(row.result).filter((p) => repairPresetSet.has(p))
+})
+
+const displayResultText = computed(() => {
+  const row = record.value
+  if (!row) return ''
+  const raw = String(row.result || '').trim()
+  if (!raw) return ''
+  if (Array.isArray(row.resultPresets) && row.resultPresets.length) return raw
+  const presets = resultPresetTags.value
+  if (!presets.length) return raw
+  const hit = new Set(presets)
+  return splitResultParts(raw)
+    .filter((p) => !hit.has(p))
+    .join('；')
 })
 const isPatrolRoute = computed(
   () => bizType.value === EQ_BIZ_TYPE.PATROL && !!record.value?.routeId,
@@ -868,6 +908,23 @@ onShow(() => load())
   font-size: 26rpx;
   color: rgba(0, 0, 0, 0.88);
   line-height: 1.5;
+}
+
+.result-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-top: 8rpx;
+}
+
+.result-preset.on {
+  padding: 8rpx 16rpx;
+  font-size: 22rpx;
+  line-height: 1.4;
+  color: #fff;
+  background: #1677ff;
+  border: 1rpx solid #1677ff;
+  border-radius: 8rpx;
 }
 
 .empty-inline {

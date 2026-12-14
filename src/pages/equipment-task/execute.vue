@@ -376,6 +376,7 @@ const createRepair = ref(false)
 const faultDesc = ref('')
 const remark = ref('')
 const repairResult = ref('')
+const selectedResultPresets = ref([])
 const spareUsageRows = ref([])
 const sparePickerOpen = ref(false)
 const quickConclusion = ref('正常')
@@ -385,6 +386,8 @@ const spareSelectedIds = computed(() =>
   spareUsageRows.value.map((r) => r.sparePartId).filter(Boolean),
 )
 
+const repairPresetSet = new Set(REPAIR_RESULT_PRESETS)
+
 function splitResultParts(text) {
   return String(text || '')
     .split(/[；;]+/)
@@ -393,15 +396,33 @@ function splitResultParts(text) {
 }
 
 function isResultPresetActive(item) {
-  return splitResultParts(repairResult.value).includes(item)
+  return selectedResultPresets.value.includes(item)
 }
 
 function applyResultPreset(item) {
-  const parts = splitResultParts(repairResult.value)
-  const idx = parts.indexOf(item)
-  if (idx >= 0) parts.splice(idx, 1)
-  else parts.push(item)
-  repairResult.value = parts.join('；')
+  const list = selectedResultPresets.value.slice()
+  const idx = list.indexOf(item)
+  if (idx >= 0) list.splice(idx, 1)
+  else list.push(item)
+  selectedResultPresets.value = list
+}
+
+function hydrateResultPresets(row) {
+  const saved = Array.isArray(row?.resultPresets)
+    ? row.resultPresets.map((s) => String(s || '').trim()).filter((s) => repairPresetSet.has(s))
+    : []
+  if (saved.length) return saved
+  return splitResultParts(row?.result).filter((p) => repairPresetSet.has(p))
+}
+
+function freeResultText(row, presets) {
+  const raw = String(row?.result || '').trim()
+  if (!raw) return ''
+  if (Array.isArray(row?.resultPresets) && row.resultPresets.length) return raw
+  const hit = new Set(presets)
+  return splitResultParts(raw)
+    .filter((p) => !hit.has(p))
+    .join('；')
 }
 
 function newSpareRow(partial = {}) {
@@ -799,7 +820,9 @@ function load() {
     }))
   }
   if (isRepair.value) {
-    repairResult.value = row.result || ''
+    const presets = hydrateResultPresets(row)
+    selectedResultPresets.value = presets
+    repairResult.value = freeResultText(row, presets)
     remark.value = row.remark || ''
     const usages = Array.isArray(row.spareUsages) ? row.spareUsages : []
     spareUsageRows.value = usages.length
@@ -907,13 +930,22 @@ async function onSubmit() {
         remark: remark.value,
       })
     } else if (isRepair.value) {
+      const presets = (selectedResultPresets.value || [])
+        .map((s) => String(s || '').trim())
+        .filter((s) => repairPresetSet.has(s))
+      const resultText = String(repairResult.value || '').trim()
+      if (!presets.length && !resultText) {
+        uni.showToast({ title: '请点选处理结果项或填写处理结果', icon: 'none' })
+        return
+      }
       const sparePayload = buildSpareUsagesPayload()
       if (!sparePayload.ok) {
         uni.showToast({ title: sparePayload.message, icon: 'none' })
         return
       }
       res = finishRepairOrderMobile(id.value, {
-        result: repairResult.value,
+        resultPresets: presets,
+        result: resultText,
         spareUsages: sparePayload.spareUsages,
         spareParts: sparePayload.spareParts,
         remark: remark.value,

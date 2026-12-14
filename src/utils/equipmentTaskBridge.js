@@ -965,11 +965,17 @@ export function finishRepairOrderMobile(id, payload = {}) {
   if (order.status !== REPAIR_DOING && order.status !== REPAIR_PENDING) {
     return { ok: false, message: '当前状态不可完工' }
   }
+  const resultPresets = Array.isArray(payload.resultPresets)
+    ? payload.resultPresets.map((s) => String(s || '').trim()).filter(Boolean)
+    : []
   const result = String(payload.result || '').trim()
-  if (!result) return { ok: false, message: '请填写处理结果' }
+  if (!resultPresets.length && !result) {
+    return { ok: false, message: '请点选处理结果项或填写处理结果' }
+  }
   if (order.status === REPAIR_PENDING) {
     order.handler = operator
   }
+  order.resultPresets = resultPresets
   order.result = result
   order.remark = payload.remark != null ? String(payload.remark) : order.remark
   // 结构化备件消耗（与 WEB spareUsages 对齐）；仍不扣库存
