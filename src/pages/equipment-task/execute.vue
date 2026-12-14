@@ -261,8 +261,32 @@
           />
         </view>
         <view class="field">
-          <text class="field-label">备件说明</text>
-          <input v-model="spareParts" class="field-input" placeholder="选填，如更换轴承×1" />
+          <text class="field-label">备件消耗</text>
+          <text class="muted-record">选填；选备件并填用量（不扣库存，与 WEB 一致）</text>
+          <view v-for="(row, idx) in spareUsageRows" :key="row.key" class="spare-line">
+            <picker
+              mode="selector"
+              :range="sparePartLabels"
+              :value="row.pickerIndex"
+              @change="(e) => onSparePartPick(idx, e)"
+            >
+              <view class="picker-box spare-pick">
+                <text :class="{ placeholder: !row.sparePartId }">
+                  {{ row.label || '选择备件' }}
+                </text>
+                <text class="picker-arrow">▾</text>
+              </view>
+            </picker>
+            <input
+              v-model="row.qtyText"
+              class="field-input spare-qty"
+              type="digit"
+              placeholder="用量"
+            />
+            <text class="spare-unit">{{ row.unit || '' }}</text>
+            <text class="spare-remove" @tap="removeSpareRow(idx)">删除</text>
+          </view>
+          <button class="btn-add-spare" size="mini" @tap="addSpareRow">+ 添加备件</button>
         </view>
         <view class="field">
           <text class="field-label">备注</text>
@@ -311,6 +335,11 @@ import {
   conclusionTagClass,
 } from '@/utils/equipmentCheckJudge'
 import { parseDeviceQrPayload } from '@/utils/equipmentDeviceQr'
+import {
+  listEnabledSparePartsForPick,
+  getSparePartById,
+  buildSpareUsagesSnapshot,
+} from '@/utils/equipmentSpareParts'
 
 const id = ref('')
 const bizType = ref(EQ_BIZ_TYPE.INSPECTION)
@@ -331,9 +360,72 @@ const createRepair = ref(false)
 const faultDesc = ref('')
 const remark = ref('')
 const repairResult = ref('')
-const spareParts = ref('')
+const spareUsageRows = ref([])
+const sparePartOptions = ref([])
 const quickConclusion = ref('正常')
 const quickNote = ref('')
+
+const sparePartLabels = computed(() => sparePartOptions.value.map((p) => p.label))
+
+function newSpareRow(partial = {}) {
+  const part = partial.sparePartId ? getSparePartById(partial.sparePartId) : null
+  const pickerIndex = part
+    ? Math.max(
+        0,
+        sparePartOptions.value.findIndex((p) => p.id === part.id),
+      )
+    : 0
+  return {
+    key: `sp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    sparePartId: part?.id || '',
+    label: part ? part.label : '',
+    unit: part?.unit || '',
+    name: part?.name || '',
+    pickerIndex: part ? pickerIndex : 0,
+    qtyText: partial.qty != null ? String(partial.qty) : '1',
+  }
+}
+
+function addSpareRow() {
+  spareUsageRows.value.push(newSpareRow())
+}
+
+function removeSpareRow(idx) {
+  spareUsageRows.value.splice(idx, 1)
+}
+
+function onSparePartPick(idx, e) {
+  const i = Number(e?.detail?.value)
+  const part = sparePartOptions.value[i]
+  const row = spareUsageRows.value[idx]
+  if (!row || !part) return
+  row.pickerIndex = i
+  row.sparePartId = part.id
+  row.label = part.label
+  row.unit = part.unit
+  row.name = part.name
+}
+
+function buildSpareUsagesPayload() {
+  const usages = []
+  for (const row of spareUsageRows.value) {
+    if (!row.sparePartId) continue
+    const qty = Number(row.qtyText)
+    if (!Number.isFinite(qty) || qty <= 0) {
+      return { ok: false, message: '请填写有效的备件用量' }
+    }
+    usages.push({
+      sparePartId: row.sparePartId,
+      name: row.name || row.label,
+      qty,
+    })
+  }
+  return {
+    ok: true,
+    spareUsages: usages,
+    spareParts: buildSpareUsagesSnapshot(usages),
+  }
+}
 
 const isCheck = computed(
   () => bizType.value === EQ_BIZ_TYPE.INSPECTION || bizType.value === EQ_BIZ_TYPE.PATROL,
@@ -663,8 +755,12 @@ function load() {
   }
   if (isRepair.value) {
     repairResult.value = row.result || ''
-    spareParts.value = row.spareParts || ''
     remark.value = row.remark || ''
+    sparePartOptions.value = listEnabledSparePartsForPick()
+    const usages = Array.isArray(row.spareUsages) ? row.spareUsages : []
+    spareUsageRows.value = usages.length
+      ? usages.map((u) => newSpareRow({ sparePartId: u.sparePartId, qty: u.qty }))
+      : []
   }
 }
 
@@ -757,9 +853,15 @@ async function onSubmit() {
         remark: remark.value,
       })
     } else if (isRepair.value) {
+      const sparePayload = buildSpareUsagesPayload()
+      if (!sparePayload.ok) {
+        uni.showToast({ title: sparePayload.message, icon: 'none' })
+        return
+      }
       res = finishRepairOrderMobile(id.value, {
         result: repairResult.value,
-        spareParts: spareParts.value,
+        spareUsages: sparePayload.spareUsages,
+        spareParts: sparePayload.spareParts,
         remark: remark.value,
       })
     }
@@ -974,6 +1076,46 @@ onLoad((query) => {
 
 .field {
   margin-top: 12rpx;
+}
+
+.spare-line {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-top: 12rpx;
+}
+
+.spare-pick {
+  flex: 1;
+  min-width: 0;
+}
+
+.spare-qty {
+  width: 140rpx;
+  flex-shrink: 0;
+}
+
+.spare-unit {
+  font-size: 22rpx;
+  color: rgba(0, 0, 0, 0.45);
+  flex-shrink: 0;
+  min-width: 40rpx;
+}
+
+.spare-remove {
+  font-size: 24rpx;
+  color: #cf1322;
+  flex-shrink: 0;
+  padding: 8rpx 4rpx;
+}
+
+.btn-add-spare {
+  margin-top: 16rpx;
+  background: #fff;
+  color: #1677ff;
+  border: 1rpx dashed #91caff;
+  border-radius: 8rpx;
+  font-size: 24rpx;
 }
 
 .field-label {

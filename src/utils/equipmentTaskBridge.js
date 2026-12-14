@@ -972,7 +972,23 @@ export function finishRepairOrderMobile(id, payload = {}) {
   }
   order.result = result
   order.remark = payload.remark != null ? String(payload.remark) : order.remark
-  order.spareParts = String(payload.spareParts || order.spareParts || '').trim()
+  // 结构化备件消耗（与 WEB spareUsages 对齐）；仍不扣库存
+  if (Array.isArray(payload.spareUsages)) {
+    const usages = payload.spareUsages
+      .map((u) => ({
+        sparePartId: String(u.sparePartId || '').trim(),
+        name: String(u.name || '').trim(),
+        qty: Number(u.qty),
+      }))
+      .filter((u) => u.sparePartId && Number.isFinite(u.qty) && u.qty > 0)
+    order.spareUsages = usages
+    order.sparePartIds = usages.map((u) => u.sparePartId)
+    order.spareParts =
+      String(payload.spareParts || '').trim() ||
+      usages.map((u) => `${u.name || u.sparePartId}×${u.qty}`).join('；')
+  } else {
+    order.spareParts = String(payload.spareParts || order.spareParts || '').trim()
+  }
   order.sparePartsExtra = String(payload.sparePartsExtra || order.sparePartsExtra || '').trim()
   order.finishedAt = nowText()
   order.status = REPAIR_ACCEPT

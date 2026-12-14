@@ -218,9 +218,9 @@
         <text class="label">处理结果</text>
         <text class="val-block">{{ record.result || '—' }}</text>
       </view>
-      <view v-if="record.spareParts" class="block-text">
-        <text class="label">备件</text>
-        <text class="val-block">{{ record.spareParts }}</text>
+      <view v-if="spareDisplayText" class="block-text">
+        <text class="label">备件消耗</text>
+        <text class="val-block">{{ spareDisplayText }}</text>
       </view>
       <view v-if="record.remark" class="block-text">
         <text class="label">备注</text>
@@ -263,6 +263,19 @@ const isCheck = computed(
 )
 const isMaintain = computed(() => bizType.value === EQ_BIZ_TYPE.MAINTAIN)
 const isRepair = computed(() => bizType.value === EQ_BIZ_TYPE.REPAIR)
+const spareDisplayText = computed(() => {
+  const row = record.value
+  if (!row) return ''
+  if (Array.isArray(row.spareUsages) && row.spareUsages.length) {
+    return row.spareUsages
+      .map((u) => {
+        const name = u.name || u.sparePartId || '备件'
+        return u.qty != null ? `${name}×${u.qty}` : name
+      })
+      .join('；')
+  }
+  return row.spareParts || ''
+})
 const isPatrolRoute = computed(
   () => bizType.value === EQ_BIZ_TYPE.PATROL && !!record.value?.routeId,
 )
